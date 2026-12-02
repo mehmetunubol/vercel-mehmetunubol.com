@@ -1,0 +1,59 @@
+# Checks for apps/job-application-helper on every push and pull request that
+# touches it: type check, lint, unit tests and a production build. Tests use
+# no network or database; the build gets placeholder env vars only.
+name: Job application helper checks
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "apps/job-application-helper/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/job-application-helper.yml"
+  pull_request:
+    paths:
+      - "apps/job-application-helper/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/job-application-helper.yml"
+
+concurrency:
+  group: job-application-helper-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm --filter job-application-helper typecheck
+
+      - name: Lint
+        run: pnpm --filter job-application-helper lint
+
+      - name: Unit tests
+        run: pnpm --filter job-application-helper test
+
+      - name: Build
+        run: pnpm --filter job-application-helper build
+        env:
+          # Placeholders: the build never connects; real values live in Vercel.
+          DATABASE_URL: postgres://user:pass@localhost:5432/placeholder
+          AUTH_SECRET: ci-placeholder
