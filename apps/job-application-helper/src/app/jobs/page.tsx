@@ -14,6 +14,7 @@ import {
   searchPreferences,
   trackedBoards,
 } from "@/lib/db/schema";
+import { formatTimeAgo } from "@/lib/format";
 import { escapeLike, preferenceWhereClause } from "@/lib/preferences";
 import { AppShell } from "@/components/app-shell";
 import { SelectAllCheckbox } from "@/components/select-all-checkbox";
@@ -313,9 +314,17 @@ export default async function JobsPage({
                         href={`/jobs/${job.id}`}
                         className="flex min-w-0 flex-1 items-center justify-between gap-3"
                       >
-                        <span className="min-w-0 truncate font-medium">
-                          {job.title}{" "}
-                          <span className="font-normal text-muted">— {job.company}</span>
+                        <span className="min-w-0 space-y-0.5">
+                          <span className="block truncate font-medium">
+                            {job.title}{" "}
+                            <span className="font-normal text-muted">— {job.company}</span>
+                          </span>
+                          <span className="block truncate text-xs text-muted">
+                            {job.location ? `${job.location} · ` : ""}
+                            {job.postedAt
+                              ? `posted ${formatTimeAgo(job.postedAt)}`
+                              : `found ${formatTimeAgo(job.discoveredAt)}`}
+                          </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5">
                           {job.applicationStatus ? <Badge variant="accent">Tracked</Badge> : null}

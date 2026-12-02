@@ -15,7 +15,37 @@ export interface NormalizedJob {
 
 const BATCH_SIZE = 200;
 
-export async function upsertJobs(normalized: NormalizedJob[], trackedBoardId?: string) {
+// varchar limits in schema.ts — longer values would make Postgres reject the
+// whole batch, so they are cut to fit instead.
+const MAX_LENGTH = { externalId: 256, title: 256, company: 256, location: 256 } as const;
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/**
+ * Makes a fetched batch safe to upsert: drops repeated (source, externalId)
+ * pairs, keeping the last one — Postgres refuses an ON CONFLICT upsert that
+ * touches the same row twice in one statement, which would fail the whole
+ * sync — and truncates fields to their column lengths. Jobs whose externalId
+ * exceeds the column length are dropped (truncating could collide).
+ */
+export function prepareJobsForUpsert(normalized: NormalizedJob[]): NormalizedJob[] {
+  const byKey = new Map<string, NormalizedJob>();
+  for (const job of normalized) {
+    if (!job.externalId || job.externalId.length > MAX_LENGTH.externalId) continue;
+    byKey.set(`${job.source}::${job.externalId}`, {
+      ...job,
+      title: truncate(job.title, MAX_LENGTH.title),
+      company: truncate(job.company, MAX_LENGTH.company),
+      location: job.location ? truncate(job.location, MAX_LENGTH.location) : job.location,
+    });
+  }
+  return [...byKey.values()];
+}
+
+export async function upsertJobs(fetched: NormalizedJob[], trackedBoardId?: string) {
+  const normalized = prepareJobsForUpsert(fetched);
   if (normalized.length === 0) return { processed: 0 };
 
   for (let i = 0; i < normalized.length; i += BATCH_SIZE) {

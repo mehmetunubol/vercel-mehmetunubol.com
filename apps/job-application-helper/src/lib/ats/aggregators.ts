@@ -11,6 +11,13 @@ interface RemoteOkJob {
   location?: string;
 }
 
+/** "Remote" plus the region, unless the location already says remote. */
+export function remoteLocation(location: string | undefined): string {
+  const trimmed = decodeHtmlEntities(location ?? "").trim();
+  if (!trimmed) return "Remote";
+  return /remote/i.test(trimmed) ? trimmed : `Remote (${trimmed})`;
+}
+
 export async function fetchRemoteOkJobs(): Promise<NormalizedJob[]> {
   const res = await fetch("https://remoteok.com/api", {
     cache: "no-store",
@@ -30,7 +37,10 @@ export async function fetchRemoteOkJobs(): Promise<NormalizedJob[]> {
       url: job.url!,
       title: decodeHtmlEntities(job.position!),
       company: decodeHtmlEntities(job.company ?? "Unknown"),
-      location: job.location,
+      // Every RemoteOK job is remote; its location field is the allowed
+      // region ("Worldwide", "Europe", often empty), so keep "Remote" in it
+      // for the preferences filter and the matcher.
+      location: remoteLocation(job.location),
       rawDescription: htmlToPlainText(job.description ?? ""),
       postedAt: job.date ? new Date(job.date) : undefined,
     }));
@@ -43,6 +53,7 @@ interface ArbeitnowJob {
   company_name: string;
   description?: string;
   location?: string;
+  remote?: boolean;
   created_at: number;
 }
 
@@ -82,7 +93,7 @@ export async function fetchArbeitnowJobs(sinceMs?: number): Promise<NormalizedJo
     url: job.url,
     title: decodeHtmlEntities(job.title),
     company: decodeHtmlEntities(job.company_name),
-    location: job.location,
+    location: job.remote ? remoteLocation(job.location) : job.location,
     rawDescription: htmlToPlainText(job.description ?? ""),
     postedAt: job.created_at ? new Date(job.created_at * 1000) : undefined,
   }));

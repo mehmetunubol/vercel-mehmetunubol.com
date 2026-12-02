@@ -5,7 +5,7 @@ import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { searchPreferences } from "@/lib/db/schema";
 import { AppShell } from "@/components/app-shell";
-import { SubmitButton } from "@/components/submit-button";
+import { ActionForm, type ActionResult } from "@/components/action-form";
 
 const inputClass =
   "w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm transition-colors focus:border-accent focus:outline-none";
@@ -18,10 +18,13 @@ function parseList(value: FormDataEntryValue | null): string[] {
     .filter(Boolean);
 }
 
-async function savePreferences(formData: FormData) {
+async function savePreferences(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
-  if (!userId) return;
+  if (!userId) return { ok: false, message: "Not signed in." };
 
   const keywords = parseList(formData.get("keywords"));
   const excludeKeywords = parseList(formData.get("excludeKeywords"));
@@ -38,6 +41,7 @@ async function savePreferences(formData: FormData) {
 
   revalidatePath("/preferences");
   revalidatePath("/jobs");
+  return { ok: true };
 }
 
 export default async function PreferencesPage() {
@@ -52,8 +56,9 @@ export default async function PreferencesPage() {
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Search preferences</h1>
           <p className="text-sm text-muted">
-            Jobs are filtered against this list on the Jobs page, and new matches are
-            auto-scored against your latest profile whenever you sync.
+            Filters which jobs you see on the Jobs page. It doesn&apos;t change what gets fetched —
+            syncs still pull everything, and &ldquo;Clear all non-matching jobs&rdquo; removes the
+            rest.
           </p>
         </div>
 
@@ -62,10 +67,19 @@ export default async function PreferencesPage() {
             <CardTitle className="text-base">Your list</CardTitle>
           </CardHeader>
           <CardContent>
-            <form action={savePreferences} className="space-y-4">
+            <ActionForm
+              action={savePreferences}
+              submitLabel="Save preferences"
+              pendingText="Saving…"
+              successText="Saved."
+              size="sm"
+              className="space-y-4"
+            >
               <label className="block space-y-1.5">
                 <span className="text-sm font-medium">Keywords</span>
-                <span className="block text-xs text-muted">Comma-separated, must match at least one.</span>
+                <span className="block text-xs text-muted">
+                  Comma-separated, must match at least one.
+                </span>
                 <input
                   name="keywords"
                   defaultValue={prefs?.keywords.join(", ") ?? ""}
@@ -87,7 +101,9 @@ export default async function PreferencesPage() {
 
               <label className="block space-y-1.5">
                 <span className="text-sm font-medium">Locations</span>
-                <span className="block text-xs text-muted">Comma-separated, ignored if remote-only is on.</span>
+                <span className="block text-xs text-muted">
+                  Comma-separated, must match at least one. Leave empty for any location.
+                </span>
                 <input
                   name="locations"
                   defaultValue={prefs?.locations.join(", ") ?? ""}
@@ -103,17 +119,20 @@ export default async function PreferencesPage() {
                   defaultChecked={prefs?.remoteOnly ?? false}
                   className="h-4 w-4 rounded border-border accent-accent"
                 />
-                Remote only
+                Remote jobs
+                <span className="text-xs text-muted">
+                  (no locations above: remote only · with locations: those places plus remote
+                  anywhere)
+                </span>
               </label>
-
-              <SubmitButton size="sm" pendingText="Saving…">
-                Save preferences
-              </SubmitButton>
-            </form>
+            </ActionForm>
           </CardContent>
         </Card>
 
-        {prefs && (prefs.keywords.length > 0 || prefs.excludeKeywords.length > 0 || prefs.locations.length > 0) ? (
+        {prefs &&
+        (prefs.keywords.length > 0 ||
+          prefs.excludeKeywords.length > 0 ||
+          prefs.locations.length > 0) ? (
           <div className="flex flex-wrap gap-2">
             {prefs.keywords.map((keyword) => (
               <Badge key={`k-${keyword}`} variant="accent">
@@ -130,7 +149,7 @@ export default async function PreferencesPage() {
                 {location}
               </Badge>
             ))}
-            {prefs.remoteOnly ? <Badge variant="default">remote only</Badge> : null}
+            {prefs.remoteOnly ? <Badge variant="default">remote</Badge> : null}
           </div>
         ) : null}
       </div>

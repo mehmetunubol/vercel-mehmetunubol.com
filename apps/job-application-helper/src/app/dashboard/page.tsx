@@ -3,21 +3,17 @@ import { desc, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { applications, jobs, linkedinSavedSearches, matches, profiles, syncStatus, trackedBoards } from "@/lib/db/schema";
+import {
+  applications,
+  jobs,
+  linkedinSavedSearches,
+  matches,
+  profiles,
+  syncStatus,
+  trackedBoards,
+} from "@/lib/db/schema";
 import { AppShell } from "@/components/app-shell";
-
-function formatSyncTime(date: Date | null): string {
-  if (!date) return "never";
-
-  const diffMs = Date.now() - date.getTime();
-  const diffMinutes = Math.round(diffMs / 60_000);
-  if (diffMinutes < 1) return "just now";
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.round(diffHours / 24);
-  return `${diffDays}d ago`;
-}
+import { formatTimeAgo } from "@/lib/format";
 
 /** Dot + text color for a sync target — lets a stale target stand out from a fresh one at a glance. */
 function syncFreshness(date: Date | null, paused: boolean): { dot: string; text: string } {
@@ -34,24 +30,25 @@ export default async function DashboardPage() {
   const userId = await requireUserId();
 
   const countSql = sql<number>`count(*)::int`;
-  const [jobCountRows, applicationRows, matchCountRows, boards, aggregatorSyncs, savedSearches] = userId
-    ? await Promise.all([
-        db.select({ count: countSql }).from(jobs),
-        db.select().from(applications).where(eq(applications.userId, userId)),
-        db
-          .select({ count: countSql })
-          .from(matches)
-          .innerJoin(profiles, eq(matches.profileId, profiles.id))
-          .where(eq(profiles.userId, userId)),
-        db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
-        db.select().from(syncStatus),
-        db
-          .select()
-          .from(linkedinSavedSearches)
-          .where(eq(linkedinSavedSearches.userId, userId))
-          .orderBy(desc(linkedinSavedSearches.createdAt)),
-      ])
-    : [[], [], [], [], [], []];
+  const [jobCountRows, applicationRows, matchCountRows, boards, aggregatorSyncs, savedSearches] =
+    userId
+      ? await Promise.all([
+          db.select({ count: countSql }).from(jobs),
+          db.select().from(applications).where(eq(applications.userId, userId)),
+          db
+            .select({ count: countSql })
+            .from(matches)
+            .innerJoin(profiles, eq(matches.profileId, profiles.id))
+            .where(eq(profiles.userId, userId)),
+          db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
+          db.select().from(syncStatus),
+          db
+            .select()
+            .from(linkedinSavedSearches)
+            .where(eq(linkedinSavedSearches.userId, userId))
+            .orderBy(desc(linkedinSavedSearches.createdAt)),
+        ])
+      : [[], [], [], [], [], []];
   const jobCount = jobCountRows[0]?.count ?? 0;
   const matchCount = matchCountRows[0]?.count ?? 0;
 
@@ -95,7 +92,8 @@ export default async function DashboardPage() {
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
           <p className="text-sm text-muted">
-            Job intake, CV matching, and cover-letter drafting in one place — you still click submit.
+            Job intake, CV matching, and cover-letter drafting in one place — you still click
+            submit.
           </p>
         </div>
 
@@ -106,7 +104,9 @@ export default async function DashboardPage() {
               className="border-l-2 border-l-accent/50 p-4 transition-colors hover:border-l-accent"
             >
               <p className="text-3xl font-semibold tabular-nums">{stat.value}</p>
-              <p className="mt-1 text-[11px] font-medium tracking-wide text-muted uppercase">{stat.label}</p>
+              <p className="mt-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+                {stat.label}
+              </p>
             </Card>
           ))}
         </div>
@@ -125,10 +125,15 @@ export default async function DashboardPage() {
                   className="flex items-center justify-between gap-2 rounded-md border border-border p-2 text-sm"
                 >
                   <span className="flex min-w-0 items-center gap-2 truncate">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${freshness.dot}`} aria-hidden="true" />
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${freshness.dot}`}
+                      aria-hidden="true"
+                    />
                     {target.label} {target.paused ? <Badge variant="default">paused</Badge> : null}
                   </span>
-                  <span className={`shrink-0 tabular-nums ${freshness.text}`}>{formatSyncTime(target.lastSyncedAt)}</span>
+                  <span className={`shrink-0 tabular-nums ${freshness.text}`}>
+                    {formatTimeAgo(target.lastSyncedAt)}
+                  </span>
                 </div>
               );
             })}
@@ -162,7 +167,9 @@ export default async function DashboardPage() {
                 <CardTitle className="flex items-center justify-between gap-2 group-hover:text-accent">
                   Search preferences <span aria-hidden="true">→</span>
                 </CardTitle>
-                <CardDescription>Keywords and locations that drive filtering and auto-match.</CardDescription>
+                <CardDescription>
+                  Keywords and locations that drive filtering and auto-match.
+                </CardDescription>
               </CardHeader>
             </Card>
           </Link>

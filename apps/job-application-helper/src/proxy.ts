@@ -5,6 +5,8 @@ import { auth } from "@/lib/auth";
 export default auth((req) => {
   if (!req.auth) {
     const loginUrl = new URL("/login", req.nextUrl);
+    const target = `${req.nextUrl.pathname}${req.nextUrl.search}`;
+    if (target !== "/") loginUrl.searchParams.set("callbackUrl", target);
     return Response.redirect(loginUrl);
   }
 });

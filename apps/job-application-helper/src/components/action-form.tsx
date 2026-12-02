@@ -15,6 +15,7 @@ export function ActionForm({
   size,
   children,
   className,
+  successText,
 }: {
   action: (prevState: ActionResult | null, formData: FormData) => Promise<ActionResult>;
   hiddenFields?: Record<string, string>;
@@ -24,6 +25,8 @@ export function ActionForm({
   size?: ButtonSize;
   children?: React.ReactNode;
   className?: string;
+  /** Shown after a successful submit (until the next one). */
+  successText?: string;
 }) {
   const [state, formAction] = useActionState(action, null);
 
@@ -39,6 +42,11 @@ export function ActionForm({
       {state && !state.ok ? (
         <p className="text-xs text-red-500" role="alert">
           {state.message}
+        </p>
+      ) : null}
+      {state?.ok && successText ? (
+        <p className="text-xs text-accent" role="status">
+          {successText}
         </p>
       ) : null}
     </form>
