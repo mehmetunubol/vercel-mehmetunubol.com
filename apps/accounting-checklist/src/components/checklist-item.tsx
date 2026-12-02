@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@repo/ui";
 import {
   DEFAULT_CREDIT_CARDS,
   resolveDateDefault,
-  fieldDefault,
+  fieldValue,
   isExcludedFromTotal,
   type ChecklistDefaults,
   type ChecklistItemDef,
@@ -314,16 +314,23 @@ export function ChecklistItem({
                 {field.label}
                 {monthState.autoFilled.includes(field.key) ? <AutoFilledBadge /> : null}
               </label>
-              <input
-                type={field.type}
-                value={
-                  monthState.fields[field.key] ??
-                  fieldDefault(field, month, defaults) ??
-                  ""
-                }
-                onChange={(e) => onFieldChange(field.key, e.target.value)}
-                className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm transition-colors duration-150 focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-              />
+              {field.computed ? (
+                <output className="block w-full rounded-md border border-dashed border-border bg-neutral-500/5 px-3 py-2 text-sm tabular-nums">
+                  {(() => {
+                    const value = fieldValue(field, monthState, month, defaults);
+                    return value === undefined
+                      ? "—"
+                      : Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                  })()}
+                </output>
+              ) : (
+                <input
+                  type={field.type}
+                  value={fieldValue(field, monthState, month, defaults) ?? ""}
+                  onChange={(e) => onFieldChange(field.key, e.target.value)}
+                  className="w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm transition-colors duration-150 focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                />
+              )}
             </div>
           ))}
           {repeatableKey ? (

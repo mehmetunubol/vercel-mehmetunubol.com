@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { CHECKLISTS, EMPTY_DEFAULTS, emptyMonthState, incomingFromInvoices } from "@/lib/checklist";
+import {
+  CHECKLISTS,
+  EMPTY_DEFAULTS,
+  deparsoftTl,
+  emptyMonthState,
+  fieldValue,
+  incomingFromInvoices,
+} from "@/lib/checklist";
 import { buildSummaryHtml } from "@/lib/summary";
 
 describe("invoices checklist", () => {
@@ -35,7 +42,7 @@ describe("invoices checklist", () => {
 });
 
 describe("incomingFromInvoices", () => {
-  it("adds Deparsoft's TL to Brainrocket's", () => {
+  it("adds Deparsoft's TL to Brainrocket's (TL typed before EUR + rate existed)", () => {
     const month = { ...emptyMonthState(), fields: { bankAmount: "260918.56", deparsoftDekontAmount: "50000", euro: "4800" } };
     const incoming = incomingFromInvoices(month);
     expect(incoming.brainrocketTry).toBe(260918.56);
@@ -49,6 +56,45 @@ describe("incomingFromInvoices", () => {
     const incoming = incomingFromInvoices({ ...emptyMonthState(), fields: { deparsoftDekontAmount: "" } });
     expect(incoming.deparsoftTry).toBeUndefined();
     expect(incoming.totalTry).toBe(0);
+  });
+});
+
+describe("Deparsoft EUR → TL", () => {
+  const dekont = CHECKLISTS.invoices.items.find((i) => i.index === 8)!;
+
+  it("takes EUR and rate, and calculates the TL equivalent", () => {
+    expect(dekont.fields.map((f) => f.key)).toEqual(["deparsoftEuro", "deparsoftRate", "deparsoftTl"]);
+    expect(deparsoftTl({ deparsoftEuro: "1000", deparsoftRate: "50.1234" })).toBe(50123.4);
+  });
+
+  it("rounds to kuruş", () => {
+    expect(deparsoftTl({ deparsoftEuro: "1234.56", deparsoftRate: "54.68825" })).toBe(67515.93);
+  });
+
+  it("shows nothing until both EUR and rate are entered", () => {
+    expect(deparsoftTl({ deparsoftEuro: "1000" })).toBeUndefined();
+    expect(deparsoftTl({ deparsoftRate: "50" })).toBeUndefined();
+  });
+
+  it("feeds the calculated TL into incoming totals", () => {
+    const month = { ...emptyMonthState(), fields: { bankAmount: "100000", deparsoftEuro: "2000", deparsoftRate: "50" } };
+    const incoming = incomingFromInvoices(month);
+    expect(incoming.deparsoftTry).toBe(100000);
+    expect(incoming.totalTry).toBe(200000);
+    expect(incoming.deparsoftEuro).toBe("2000");
+  });
+
+  it("is read-only: computed, never defaulted, ignores a stored value", () => {
+    const tl = dekont.fields.find((f) => f.key === "deparsoftTl")!;
+    expect(tl.noDefault).toBe(true);
+    const month = { ...emptyMonthState(), fields: { deparsoftEuro: "10", deparsoftRate: "40", deparsoftTl: "999" } };
+    expect(fieldValue(tl, month, "2026-12", EMPTY_DEFAULTS)).toBe(400);
+  });
+
+  it("prints EUR, rate and calculated TL in the summary", () => {
+    const month = { ...emptyMonthState(), fields: { deparsoftEuro: "10", deparsoftRate: "40" } };
+    const html = buildSummaryHtml(CHECKLISTS.invoices, month, "2026-12", EMPTY_DEFAULTS);
+    expect(html).toContain("TL equivalent (calculated): 400");
   });
 });
 

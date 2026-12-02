@@ -660,6 +660,8 @@ export function ChecklistApp() {
           incomingEuro={incoming.euro}
           incomingRate={incoming.rate}
           brainrocketTry={incoming.brainrocketTry}
+          deparsoftEuro={incoming.deparsoftEuro}
+          deparsoftRate={incoming.deparsoftRate}
           deparsoftTry={incoming.deparsoftTry}
           incomingTotalTry={incoming.totalTry}
           outgoingTotal={outgoingTotal}

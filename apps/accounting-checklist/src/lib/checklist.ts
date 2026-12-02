@@ -14,6 +14,8 @@ export type ChecklistFieldDef = {
   // Values that must be entered per month (e.g. "date sent") — no default
   // can be configured, since a pre-filled value would be misleading.
   noDefault?: boolean;
+  // Read-only, derived from the month's other fields (e.g. EUR × rate).
+  computed?: (fields: Record<string, string | number>) => number | undefined;
 };
 
 export type ChecklistItemDef = {
@@ -138,7 +140,12 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     index: 8,
     title: "Payment received (dekont)",
     icon: "bank",
-    fields: [{ key: "deparsoftDekontAmount", label: "Amount received (TL)", type: "number" }],
+    // Deparsoft pays in EUR; the TL equivalent is EUR × rate, calculated.
+    fields: [
+      { key: "deparsoftEuro", label: "Amount received (EUR)", type: "number" },
+      { key: "deparsoftRate", label: "Rate (kur)", type: "number" },
+      { key: "deparsoftTl", label: "TL equivalent (calculated)", type: "number", noDefault: true, computed: (f) => deparsoftTl(f) },
+    ],
     hasFile: true,
     fileLabel: "Deparsoft bank receipt (dekont)",
   },
@@ -499,21 +506,46 @@ export function fieldDefault(
   return undefined;
 }
 
+function toNumber(v: string | number | undefined): number | undefined {
+  if (v === undefined || v === "") return undefined;
+  const n = Number(v);
+  return Number.isNaN(n) ? undefined : n;
+}
+
+// Deparsoft's received EUR × rate, rounded to kuruş. Falls back to a TL
+// amount typed directly before EUR + rate were tracked.
+export function deparsoftTl(fields: Record<string, string | number>): number | undefined {
+  const euro = toNumber(fields.deparsoftEuro);
+  const rate = toNumber(fields.deparsoftRate);
+  if (euro !== undefined && rate !== undefined) return Math.round(euro * rate * 100) / 100;
+  return toNumber(fields.deparsoftDekontAmount);
+}
+
+// What a field shows for a month: computed fields are always derived;
+// others use the month's value, else their default.
+export function fieldValue(
+  field: ChecklistFieldDef,
+  monthState: MonthState,
+  monthKey: string,
+  defaults: ChecklistDefaults,
+): string | number | undefined {
+  if (field.computed) return field.computed(monthState.fields);
+  return monthState.fields[field.key] ?? fieldDefault(field, monthKey, defaults);
+}
+
 // Incoming money for a month, from the Invoices checklist — shown for
-// reference beside Payments' outgoing total. Brainrocket: EUR via SMM,
-// TL as sent to the bank. Deparsoft: TL received.
+// reference beside Payments' outgoing total. Brainrocket: EUR via SMM, TL
+// as sent to the bank. Deparsoft: EUR received × rate.
 export function incomingFromInvoices(invoicesMonth: MonthState | undefined) {
-  const num = (v: string | number | undefined) => {
-    if (v === undefined || v === "") return undefined;
-    const n = Number(v);
-    return Number.isNaN(n) ? undefined : n;
-  };
-  const brainrocketTry = num(invoicesMonth?.fields.bankAmount);
-  const deparsoftTry = num(invoicesMonth?.fields.deparsoftDekontAmount);
+  const fields = invoicesMonth?.fields ?? {};
+  const brainrocketTry = toNumber(fields.bankAmount);
+  const deparsoftTry = deparsoftTl(fields);
   return {
-    euro: invoicesMonth?.fields.euro,
-    rate: invoicesMonth?.fields.alisKur,
+    euro: fields.euro,
+    rate: fields.alisKur,
     brainrocketTry,
+    deparsoftEuro: fields.deparsoftEuro,
+    deparsoftRate: fields.deparsoftRate,
     deparsoftTry,
     totalTry: (brainrocketTry ?? 0) + (deparsoftTry ?? 0),
   };
@@ -539,7 +571,7 @@ export function computeItemsTotal(
     const excluded = isExcludedFromTotal(item, monthState);
     for (const field of item.fields) {
       if (excluded || field.type !== "number") continue;
-      const raw = monthState.fields[field.key] ?? fieldDefault(field, monthKey, defaults);
+      const raw = fieldValue(field, monthState, monthKey, defaults);
       const num = Number(raw);
       if (raw !== undefined && raw !== "" && !Number.isNaN(num)) total += num;
     }

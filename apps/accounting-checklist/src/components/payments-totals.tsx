@@ -11,6 +11,8 @@ export function PaymentsTotals({
   incomingEuro,
   incomingRate,
   brainrocketTry,
+  deparsoftEuro,
+  deparsoftRate,
   deparsoftTry,
   incomingTotalTry,
   outgoingTotal,
@@ -19,6 +21,8 @@ export function PaymentsTotals({
   incomingEuro: string | number | undefined;
   incomingRate: string | number | undefined;
   brainrocketTry: number | undefined;
+  deparsoftEuro: string | number | undefined;
+  deparsoftRate: string | number | undefined;
   deparsoftTry: number | undefined;
   incomingTotalTry: number;
   outgoingTotal: number;
@@ -42,7 +46,9 @@ export function PaymentsTotals({
           <div className="text-sm tabular-nums text-muted">
             Brainrocket ₺{formatNumber(brainrocketTry)} (€{formatNumber(incomingEuro)} @ {formatNumber(incomingRate)})
           </div>
-          <div className="text-sm tabular-nums text-muted">Deparsoft ₺{formatNumber(deparsoftTry)}</div>
+          <div className="text-sm tabular-nums text-muted">
+            Deparsoft ₺{formatNumber(deparsoftTry)} (€{formatNumber(deparsoftEuro)} @ {formatNumber(deparsoftRate)})
+          </div>
         </div>
         <div className="space-y-1 rounded-lg border border-border p-4">
           <div className="text-xs font-medium text-muted">Outgoing (payments total)</div>

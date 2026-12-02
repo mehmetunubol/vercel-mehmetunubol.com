@@ -1,5 +1,5 @@
 import type { ChecklistDef, ChecklistDefaults, CustomExpense, MonthState } from "@/lib/checklist";
-import { DEFAULT_CREDIT_CARDS, fieldDefault, isExcludedFromTotal, resolveDateDefault } from "@/lib/checklist";
+import { DEFAULT_CREDIT_CARDS, fieldValue, isExcludedFromTotal, resolveDateDefault } from "@/lib/checklist";
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -29,6 +29,8 @@ export type SummaryTotals = {
   incomingEuro: string | number | undefined;
   incomingRate: string | number | undefined;
   brainrocketTry: number | undefined;
+  deparsoftEuro: string | number | undefined;
+  deparsoftRate: string | number | undefined;
   deparsoftTry: number | undefined;
   incomingTotalTry: number;
   outgoingTotal: number;
@@ -39,7 +41,7 @@ function renderTotalsSection(totals: SummaryTotals): string {
   return `<h2>Monthly totals</h2>
   <table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%;">
     <tr><th align="left">Incoming — Brainrocket (reference)</th><td>€${formatAmount(totals.incomingEuro)} — ₺${formatAmount(totals.brainrocketTry)} @ ${formatAmount(totals.incomingRate)}</td></tr>
-    <tr><th align="left">Incoming — Deparsoft (reference)</th><td>₺${formatAmount(totals.deparsoftTry)}</td></tr>
+    <tr><th align="left">Incoming — Deparsoft (reference)</th><td>€${formatAmount(totals.deparsoftEuro)} — ₺${formatAmount(totals.deparsoftTry)} @ ${formatAmount(totals.deparsoftRate)}</td></tr>
     <tr><th align="left">Incoming total</th><td>₺${formatAmount(totals.incomingTotalTry)}</td></tr>
     <tr><th align="left">Outgoing (payments total)</th><td>₺${formatAmount(totals.outgoingTotal)}</td></tr>
     <tr><th align="left">Net</th><td>₺${formatAmount(totals.netAmount)}</td></tr>
@@ -64,10 +66,7 @@ export function buildSummaryHtml(
       const checkbox = done ? "☑" : "☐";
       const fieldLines = item.fields
         .map((f) => {
-          const value =
-            monthState.fields[f.key] ??
-            fieldDefault(f, monthLabel, defaults) ??
-            "";
+          const value = fieldValue(f, monthState, monthLabel, defaults) ?? "";
           return `<div>${escapeHtml(f.label)}: ${escapeHtml(String(value))}</div>`;
         })
         .join("");
