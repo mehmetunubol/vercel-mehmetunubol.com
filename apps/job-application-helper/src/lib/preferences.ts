@@ -10,7 +10,7 @@ export interface SearchPreferenceFilter {
 
 // Escape SQL LIKE/ILIKE wildcards so a keyword containing "%" or "_" is
 // matched literally instead of as a pattern.
-function escapeLike(value: string): string {
+export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 

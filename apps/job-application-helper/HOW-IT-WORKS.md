@@ -42,6 +42,10 @@ Go to `/jobs` → "Track a Greenhouse or Lever board":
     embed the board directly).
 - **Company name** — just a label for the UI, doesn't affect fetching.
 
+**Track** fetches the board once before saving it: an unknown token shows an
+inline error and nothing is saved, and the same source + token can't be
+tracked twice. On success the board's current postings are stored right away.
+
 Once added, it shows up in the tracked list with a **Sync** button, plus an
 **Untrack** button. Untracking sets the board to paused (`active = false`) —
 it stops showing up for Sync and the daily cron skips it, but its jobs stay in
@@ -94,10 +98,11 @@ Implementation: `src/lib/linkedin/`.
   already deduplicated by the `(source, external_id)` unique index via
   `upsertJobs()`.
 - Incremental re-runs: `runSavedSearch()` passes the saved search's own
-  `last_run_at` to `pageSearch()` as a `sinceMs` cutoff (same pattern as
-  Arbeitnow's `sinceMs`). Under the default "newest" sort, cards posted at or
-  before that cutoff are dropped and paging stops once a page's oldest card
-  is at or before it — so re-running the same saved search only fetches
+  `last_run_at` to `pageSearch()` as a `sinceMs` cutoff. LinkedIn cards carry
+  only a posting date (no time), so the cutoff is rounded down to the start
+  of `last_run_at`'s UTC day minus one day (`linkedinDayCutoff()`). Under the
+  default "newest" sort, cards dated before that are dropped and paging stops
+  once a page's oldest card is before it — so re-running the same saved search only fetches
   postings newer than its last run instead of re-walking the same window
   every time. A card with no parsed `postedAt` is always kept (treated as
   fresh) rather than guessed at. Under "relevance" sort the cutoff is
@@ -108,8 +113,15 @@ Implementation: `src/lib/linkedin/`.
 - `index.ts`'s `runSavedSearch()` ties it together: resolves/caches the
   geoId, pages results (with the cutoff above), drops cross-source
   duplicates, fetches a description per new listing via
-  `fetchJobDescription()` (also 2–5s delayed), and returns `NormalizedJob[]`
-  for `upsertJobs()`. It does not catch `RateLimitError`/`BlockedError` —
+  `fetchJobDescription()` (also 2–5s delayed), and returns
+  `{ jobs: NormalizedJob[], complete }` for `upsertJobs()`. It takes an
+  optional deadline (manual Run: 240s; cron: 240s from the start of the cron
+  run); once reached it stops and returns `complete: false`. Callers save the
+  jobs found so far but only set `last_run_at` when `complete` is true, so a
+  cut-short or failed run re-walks the same window next time (already-saved
+  jobs are skipped by the dedupe check before any description fetch). A
+  cut-short manual Run shows "Saved N new postings… hit Run again to
+  continue". It does not catch `RateLimitError`/`BlockedError` —
   those propagate so a run fails loudly instead of silently reporting zero
   new jobs.
 - Discovered LinkedIn jobs land in the same `jobs` table as every other
@@ -134,9 +146,12 @@ choice at any larger scale.
   hits `/api/cron/fetch-jobs`. That route re-syncs every tracked board,
   aggregator, and LinkedIn saved search that has **auto-sync enabled**, in
   sequence, no user interaction needed. It's protected by a `CRON_SECRET`
-  bearer token so only Vercel's scheduler can trigger it. A saved search that
-  throws (rate-limited or blocked) is caught and logged per-search so it
-  doesn't stop the rest of that cron run.
+  bearer token so only Vercel's scheduler can trigger it (requests are
+  rejected if `CRON_SECRET` is unset). Each board, aggregator and saved
+  search runs in its own try/catch: a failure is logged and reported as
+  `{ error }` in the JSON response without stopping the rest of the run. The
+  route sets `maxDuration = 300`; saved searches still pending after 240s are
+  skipped for that run.
 
 Auto-sync is a separate switch from whether something is tracked/manually
 runnable at all:
@@ -248,6 +263,14 @@ matching the "Tracked — &lt;status&gt;" badge on the job detail page — gets
 an "In application — &lt;status&gt;" tag here too, is shown dimmed, and sorts
 to the end of the list. This is computed in SQL so it holds across pages,
 not just within one page.
+
+## Errors on `/jobs`
+
+Track, Sync (boards and aggregators), Run (saved searches) and Add job all
+return a result to the page: a failure (bad board token, an upstream API
+error, LinkedIn rate-limit/block) is shown inline under the button instead of
+throwing. The page sets `maxDuration = 300` so these actions get the full
+function time limit.
 
 ## Sync progress indicator
 

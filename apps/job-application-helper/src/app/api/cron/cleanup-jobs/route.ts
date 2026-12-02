@@ -13,7 +13,7 @@ const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 // nobody acted on. Anything matched or applied-to is kept regardless of age.
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 

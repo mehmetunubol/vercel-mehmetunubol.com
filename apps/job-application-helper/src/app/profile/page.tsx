@@ -5,6 +5,7 @@ import { requireUserId } from "@/lib/auth";
 import { parseCvPdf } from "@/lib/cv-parser";
 import { db } from "@/lib/db";
 import { profiles } from "@/lib/db/schema";
+import { profileDataSchema } from "@/lib/profile-schema";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 
@@ -38,7 +39,11 @@ async function fetchFromWeb(_prevState: ActionResult | null, _formData: FormData
         : "";
     return { ok: false, message: `mehmetunubol.com returned ${upstream.status}.${hint}` };
   }
-  const data = await upstream.json();
+  const parsed = profileDataSchema.safeParse(await upstream.json().catch(() => null));
+  if (!parsed.success) {
+    return { ok: false, message: "mehmetunubol.com returned a profile in an unexpected shape — not saved." };
+  }
+  const data = parsed.data;
 
   await db.insert(profiles).values({
     userId,

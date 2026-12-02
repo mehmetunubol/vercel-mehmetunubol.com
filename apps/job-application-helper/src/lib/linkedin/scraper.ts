@@ -47,13 +47,29 @@ export function assertNotBlocked(html: string, url: string, cards: ParsedJobCard
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * LinkedIn's guest cards only carry a posting *date* (`datetime="2026-12-02"`,
+ * parsed as UTC midnight), not a time. Comparing that against an exact
+ * last-run timestamp would drop every job posted later on the same day as
+ * the previous run. So the cutoff is rounded down to the start of the
+ * previous run's UTC day, minus one more day to absorb LinkedIn's
+ * local-timezone dates. Re-seen jobs are cheap: runSavedSearch() skips
+ * anything already in the DB before fetching its description.
+ */
+export function linkedinDayCutoff(sinceMs: number): number {
+  const since = new Date(sinceMs);
+  return Date.UTC(since.getUTCFullYear(), since.getUTCMonth(), since.getUTCDate()) - DAY_MS;
+}
+
 /**
  * Pages through LinkedIn's guest job search until exhausted, rate-limited,
  * blocked, or the `start` cap is hit. Sequential requests only, with a
  * randomized 2-5s delay between pages.
  *
- * `sinceMs`, when given, drops cards posted at or before that cutoff and
- * stops paging once a page's oldest card is at or before it — mirroring
+ * `sinceMs`, when given, drops cards posted before that cutoff's day (see
+ * linkedinDayCutoff) and stops paging once a page's oldest card is before it — mirroring
  * Arbeitnow's incremental-fetch cutoff. This only holds when results are
  * ordered newest-first (`sort: "newest"`, the default); under "relevance"
  * sort, posting date isn't monotonic across pages, so the cutoff is ignored
@@ -63,7 +79,8 @@ export function assertNotBlocked(html: string, url: string, cards: ParsedJobCard
  * drop an undated job.
  */
 export async function* pageSearch(filters: LinkedInSearchFilters, sinceMs?: number): AsyncGenerator<ParsedJobCard[]> {
-  const useCutoff = sinceMs !== undefined && (filters.sort ?? "newest") === "newest";
+  const cutoffMs = sinceMs === undefined ? undefined : linkedinDayCutoff(sinceMs);
+  const useCutoff = cutoffMs !== undefined && (filters.sort ?? "newest") === "newest";
 
   for (let start = 0; start < START_CAP; start += PAGE_SIZE) {
     const params = serializeFilters(filters, start);
@@ -74,12 +91,12 @@ export async function* pageSearch(filters: LinkedInSearchFilters, sinceMs?: numb
 
     if (cards.length === 0) return;
 
-    if (useCutoff) {
-      const freshCards = cards.filter((card) => !card.postedAt || card.postedAt.getTime() > sinceMs);
+    if (useCutoff && cutoffMs !== undefined) {
+      const freshCards = cards.filter((card) => !card.postedAt || card.postedAt.getTime() >= cutoffMs);
       if (freshCards.length > 0) yield freshCards;
 
       const oldestInPage = cards.at(-1);
-      if (oldestInPage?.postedAt && oldestInPage.postedAt.getTime() <= sinceMs) return;
+      if (oldestInPage?.postedAt && oldestInPage.postedAt.getTime() < cutoffMs) return;
     } else {
       yield cards;
     }
