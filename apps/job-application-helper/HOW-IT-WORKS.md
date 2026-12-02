@@ -50,6 +50,10 @@ per `(source, externalId)` in the batch (the last one), truncates title /
 company / location to 256 characters, and drops rows whose `externalId` is
 empty or longer than 256 characters.
 
+Dismissed jobs are skipped: `upsertJobs()` drops any `(source, externalId)`
+present in the `dismissed_jobs` table (see "Dismissed jobs" below), and
+LinkedIn runs skip dismissed job ids before fetching their descriptions.
+
 Locations: every RemoteOK job, and every Arbeitnow job flagged `remote`, is
 stored with "Remote" in its location (`Remote`, or `Remote (<region>)`).
 
@@ -343,6 +347,28 @@ Visiting a page while signed out redirects to `/login?callbackUrl=<path>`;
 after signing in you land on that page (only same-site paths are accepted,
 otherwise `/dashboard`).
 
+## Dismissed jobs
+
+Removing a job from the shared pool records its `(source, externalId)`,
+title and company in `dismissed_jobs` (`src/lib/dismissed.ts`), so syncs
+don't re-insert it:
+
+| Removed by | Reason | Kept out of syncs for |
+| --- | --- | --- |
+| **Discard selected** on `/jobs` | `discarded` | 180 days |
+| **Clear all non-matching jobs** | `expired` | 30 days |
+| Cleanup cron (below) | `expired` | 30 days |
+
+A later `discarded` overrides an `expired` row. The cleanup cron prunes rows
+past their period, after which a still-listed posting can come back.
+`/jobs` has a collapsible **Recently discarded** list (latest 20 discards)
+with **Allow again**, which deletes the row so the posting returns on the
+next sync if it's still listed.
+
+If the `dismissed_jobs` table doesn't exist (migration `0005` not applied),
+every read treats nothing as dismissed and every write is skipped with a
+one-time console warning — syncs and deletes keep working.
+
 ## Automatic cleanup
 
 A second daily cron (`/api/cron/cleanup-jobs`, `0 8 * * *`, an hour after the
@@ -352,7 +378,8 @@ fetch cron) deletes jobs that are:
 - never scored (no `matches` row), **and**
 - never carried into an application (no `applications` row).
 
-Anything matched or applied-to is kept regardless of age — this only clears
+Deleted jobs are recorded as `expired` dismissals (see above), and expired
+dismissal rows are pruned in the same run. Anything matched or applied-to is kept regardless of age — this only clears
 out stale, untouched postings so the `jobs` table doesn't grow forever. Same
 `CRON_SECRET` protection as the fetch cron.
 

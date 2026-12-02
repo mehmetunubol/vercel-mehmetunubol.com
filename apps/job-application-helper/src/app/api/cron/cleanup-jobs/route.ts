@@ -1,6 +1,7 @@
 import { and, eq, lt, notExists } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { pruneDismissed, recordDismissed } from "@/lib/dismissed";
 import { applications, jobs, matches } from "@/lib/db/schema";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -28,7 +29,17 @@ export async function GET(request: Request) {
         notExists(db.select().from(applications).where(eq(applications.jobId, jobs.id))),
       ),
     )
-    .returning({ id: jobs.id });
+    .returning({
+      source: jobs.source,
+      externalId: jobs.externalId,
+      title: jobs.title,
+      company: jobs.company,
+    });
 
-  return NextResponse.json({ ok: true, deleted: deleted.length });
+  // Remember them so the next sync doesn't re-insert the same stale postings
+  // as "new"; old dismissals are pruned so still-live postings can return.
+  await recordDismissed(deleted, "expired");
+  const prunedDismissals = await pruneDismissed();
+
+  return NextResponse.json({ ok: true, deleted: deleted.length, prunedDismissals });
 }

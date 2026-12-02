@@ -14,12 +14,13 @@ import {
   searchPreferences,
   trackedBoards,
 } from "@/lib/db/schema";
+import { DISMISS_RETENTION_DAYS, listRecentlyDiscarded } from "@/lib/dismissed";
 import { formatTimeAgo } from "@/lib/format";
 import { escapeLike, preferenceWhereClause } from "@/lib/preferences";
 import { AppShell } from "@/components/app-shell";
 import { SelectAllCheckbox } from "@/components/select-all-checkbox";
 import { SubmitButton } from "@/components/submit-button";
-import { clearUnmatchedJobs, discardSelectedJobs } from "./actions";
+import { clearUnmatchedJobs, discardSelectedJobs, restoreDismissedJob } from "./actions";
 import { JobSources } from "./job-sources";
 import { inputClass } from "./options";
 
@@ -118,6 +119,8 @@ export default async function JobsPage({
         .orderBy(desc(profiles.createdAt))
         .limit(1)
     : [];
+  const recentlyDiscarded = await listRecentlyDiscarded();
+
   const recommended = latestProfile
     ? await db
         .select({ job: jobs, score: matches.score })
@@ -389,6 +392,46 @@ export default async function JobsPage({
             ) : null}
           </CardContent>
         </Card>
+
+        {recentlyDiscarded.length > 0 ? (
+          <details className="group rounded-lg border border-border">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 marker:content-none">
+              <span className="text-sm font-medium">Recently discarded</span>
+              <span className="flex items-center gap-2 text-xs text-muted">
+                {recentlyDiscarded.length} shown · kept out of syncs for{" "}
+                {DISMISS_RETENTION_DAYS.discarded} days
+                <span className="inline-block transition-transform group-open:rotate-180">▾</span>
+              </span>
+            </summary>
+            <ul className="space-y-2 border-t border-border p-4">
+              {recentlyDiscarded.map((dismissed) => (
+                <li
+                  key={`${dismissed.source}:${dismissed.externalId}`}
+                  className="flex items-center justify-between gap-2 rounded-md border border-border p-2 text-sm"
+                >
+                  <span className="min-w-0 truncate">
+                    {dismissed.title ?? dismissed.externalId}{" "}
+                    <span className="text-muted">
+                      {dismissed.company ? `— ${dismissed.company} · ` : ""}
+                      {formatTimeAgo(dismissed.dismissedAt)}
+                    </span>
+                  </span>
+                  <form action={restoreDismissedJob} className="shrink-0">
+                    <input type="hidden" name="source" value={dismissed.source} />
+                    <input type="hidden" name="externalId" value={dismissed.externalId} />
+                    <SubmitButton size="sm" variant="ghost" pendingText="Restoring…">
+                      Allow again
+                    </SubmitButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+            <p className="px-4 pb-4 text-xs text-muted">
+              &ldquo;Allow again&rdquo; lets the posting return on the next sync, if it&apos;s still
+              listed.
+            </p>
+          </details>
+        ) : null}
       </div>
     </AppShell>
   );
