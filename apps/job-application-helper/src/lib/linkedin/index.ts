@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { loadDismissedIds } from "@/lib/dismissed";
 import { linkedinSavedSearches } from "@/lib/db/schema";
 import type { NormalizedJob } from "@/lib/jobs";
 import { buildDuplicateKeyIndex, normalizedJobKey } from "./dedupe";
@@ -17,7 +18,10 @@ async function resolveFilters(savedSearch: SavedSearch): Promise<LinkedInSearchF
   if (savedSearch.location && !geoId) {
     geoId = await resolveGeoId(savedSearch.location);
     if (geoId) {
-      await db.update(linkedinSavedSearches).set({ geoId }).where(eq(linkedinSavedSearches.id, savedSearch.id));
+      await db
+        .update(linkedinSavedSearches)
+        .set({ geoId })
+        .where(eq(linkedinSavedSearches.id, savedSearch.id));
     }
   }
 
@@ -26,8 +30,12 @@ async function resolveFilters(savedSearch: SavedSearch): Promise<LinkedInSearchF
     geoId,
     postedWithin: (savedSearch.postedWithin ?? undefined) as LinkedInSearchFilters["postedWithin"],
     experience: (savedSearch.experience ?? undefined) as LinkedInSearchFilters["experience"],
-    jobType: savedSearch.jobType.length ? (savedSearch.jobType as LinkedInSearchFilters["jobType"]) : undefined,
-    workplace: savedSearch.workplace.length ? (savedSearch.workplace as LinkedInSearchFilters["workplace"]) : undefined,
+    jobType: savedSearch.jobType.length
+      ? (savedSearch.jobType as LinkedInSearchFilters["jobType"])
+      : undefined,
+    workplace: savedSearch.workplace.length
+      ? (savedSearch.workplace as LinkedInSearchFilters["workplace"])
+      : undefined,
     easyApplyOnly: savedSearch.easyApplyOnly,
     fewApplicants: savedSearch.fewApplicants,
     sort: savedSearch.sort === "R" ? "relevance" : "newest",
@@ -63,9 +71,13 @@ export interface SavedSearchRunResult {
  * Propagates RateLimitError/BlockedError instead of swallowing them — a
  * scheduled run must fail loudly, not report zero new jobs forever.
  */
-export async function runSavedSearch(savedSearch: SavedSearch, deadlineMs?: number): Promise<SavedSearchRunResult> {
+export async function runSavedSearch(
+  savedSearch: SavedSearch,
+  deadlineMs?: number,
+): Promise<SavedSearchRunResult> {
   const filters = await resolveFilters(savedSearch);
   const duplicateIndex = await buildDuplicateKeyIndex();
+  const dismissedIds = await loadDismissedIds("linkedin");
   const sinceMs = savedSearch.lastRunAt?.getTime();
   const outOfTime = () => deadlineMs !== undefined && Date.now() >= deadlineMs;
 
@@ -73,7 +85,7 @@ export async function runSavedSearch(savedSearch: SavedSearch, deadlineMs?: numb
   for await (const page of pageSearch(filters, sinceMs)) {
     for (const card of page) {
       const key = normalizedJobKey(card.company, card.title, card.location);
-      if (duplicateIndex.has(key)) continue;
+      if (duplicateIndex.has(key) || dismissedIds.has(card.jobId)) continue;
       if (outOfTime()) return { jobs: results, complete: false };
 
       const description = await fetchJobDescription(card.jobId);

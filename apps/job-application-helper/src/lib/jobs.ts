@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { dismissKey, findDismissedKeys } from "@/lib/dismissed";
 import { jobs, syncStatus, type jobSourceEnum } from "@/lib/db/schema";
 
 export interface NormalizedJob {
@@ -45,7 +46,12 @@ export function prepareJobsForUpsert(normalized: NormalizedJob[]): NormalizedJob
 }
 
 export async function upsertJobs(fetched: NormalizedJob[], trackedBoardId?: string) {
-  const normalized = prepareJobsForUpsert(fetched);
+  const prepared = prepareJobsForUpsert(fetched);
+  // Jobs discarded on /jobs or removed by cleanup stay out (see dismissed.ts).
+  const dismissed = await findDismissedKeys(prepared);
+  const normalized = prepared.filter(
+    (job) => !dismissed.has(dismissKey(job.source, job.externalId)),
+  );
   if (normalized.length === 0) return { processed: 0 };
 
   for (let i = 0; i < normalized.length; i += BATCH_SIZE) {

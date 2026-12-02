@@ -14,11 +14,13 @@ import {
   aggregatorSettings,
   applications,
   jobs,
+  jobSourceEnum,
   linkedinSavedSearches,
   searchPreferences,
   syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
+import { recordDismissed, restoreDismissed } from "@/lib/dismissed";
 import { recordSyncStatus, upsertJobs } from "@/lib/jobs";
 import { BlockedError, RateLimitError, runSavedSearch } from "@/lib/linkedin";
 import { preferenceWhereClause } from "@/lib/preferences";
@@ -380,6 +382,13 @@ export async function deleteSavedSearch(formData: FormData) {
   revalidatePath("/jobs");
 }
 
+const removedJobColumns = {
+  source: jobs.source,
+  externalId: jobs.externalId,
+  title: jobs.title,
+  company: jobs.company,
+};
+
 /** A job with an existing applications row is never bulk-deleted — it's being tracked. */
 const notTrackedClause = notExists(
   db.select().from(applications).where(eq(applications.jobId, jobs.id)),
@@ -405,14 +414,16 @@ export async function discardSelectedJobs(formData: FormData) {
   if (jobIds.length === 0) return;
   const includeTracked = formData.get("includeTracked") === "true";
 
-  await db
+  const removed = await db
     .delete(jobs)
     .where(
       and(
         inArray(jobs.id, jobIds),
         includeTracked ? notTrackedByOthersClause(userId) : notTrackedClause,
       ),
-    );
+    )
+    .returning(removedJobColumns);
+  await recordDismissed(removed, "discarded");
   revalidatePath("/jobs");
   revalidatePath("/dashboard");
   revalidatePath("/applications");
@@ -430,7 +441,24 @@ export async function clearUnmatchedJobs() {
   const whereClause = prefs ? preferenceWhereClause(prefs) : undefined;
   if (!whereClause) return; // no preferences configured — "not filtered" would mean "everything"
 
-  await db.delete(jobs).where(and(not(whereClause), notTrackedClause));
+  // Short-lived suppression: a later preference change can bring them back.
+  const removed = await db
+    .delete(jobs)
+    .where(and(not(whereClause), notTrackedClause))
+    .returning(removedJobColumns);
+  await recordDismissed(removed, "expired");
   revalidatePath("/jobs");
   revalidatePath("/dashboard");
+}
+
+export async function restoreDismissedJob(formData: FormData) {
+  const userId = await requireUserId();
+  if (!userId) return;
+
+  const source = formData.get("source");
+  const externalId = formData.get("externalId");
+  if (!includes(jobSourceEnum.enumValues, source) || typeof externalId !== "string") return;
+
+  await restoreDismissed(source, externalId);
+  revalidatePath("/jobs");
 }

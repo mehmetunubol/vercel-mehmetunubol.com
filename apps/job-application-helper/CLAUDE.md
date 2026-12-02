@@ -23,6 +23,9 @@ every change. No rationale/history there by design; this file has that.
   it after (see git history for the pattern).
 
 ## Known open items
+- Migration `0005` (`dismissed_jobs`) must be applied with `pnpm db:migrate`
+  for discards to stick; code degrades gracefully without it (see
+  HOW-IT-WORKS.md "Dismissed jobs").
 - Gemini free tier is a **hard 20 requests/day** cap per model (not
   per-minute) — confirmed from a real 429 body's quotaId
   (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Multi-model
