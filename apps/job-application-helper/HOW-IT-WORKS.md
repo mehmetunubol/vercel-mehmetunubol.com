@@ -7,6 +7,24 @@ Short version: **nothing runs automatically unless it's deployed to production.*
 Locally, every sync is a button you click. In production, one daily cron job
 clicks those same buttons for you.
 
+## What's shared and what's per-user
+
+- **Shared by all users**: the `jobs` table, tracked boards, aggregator
+  settings and sync status. Any signed-in user can sync, pause or delete a
+  board.
+- **Per-user**: profiles, search preferences, LinkedIn saved searches,
+  match scores (via the user's own profiles) and applications. Every read
+  and write of these is scoped to the signed-in user: a job's detail page
+  shows only your match score, cover letter and tracking status; Match /
+  Draft / Track only accept one of your own profiles; status changes on
+  `/applications` only apply to your own applications; `/jobs` and the
+  dashboard list only your saved searches; "Matches scored" counts only your
+  matches.
+
+Code for `/jobs`: server actions in `src/app/jobs/actions.ts`, the "Manage
+job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
+`src/app/jobs/options.ts`.
+
 ## The four ways jobs get into the database
 
 1. **Tracked boards** (Greenhouse / Lever) — you register a specific company's
@@ -256,7 +274,9 @@ Each row has a checkbox; check some and hit **Discard selected** to delete
 just those jobs. **Clear all non-matching jobs** (shown when preferences are
 configured) deletes every job that currently fails the preferences filter in
 one click. Both bulk-delete actions skip any job that already has an
-`applications` row — tracked jobs are never bulk-deleted.
+`applications` row. Discard selected has an **Include tracked jobs** option
+that also deletes jobs you are tracking (and your applications for them),
+but never jobs another user is tracking.
 
 Any job with an `applications` row — any status, including `discovered`,
 matching the "Tracked — &lt;status&gt;" badge on the job detail page — gets

@@ -1,5 +1,5 @@
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@repo/ui";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
@@ -30,7 +30,11 @@ async function runMatch(_prevState: ActionResult | null, formData: FormData): Pr
   }
 
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
-  const [profile] = await db.select().from(profiles).where(eq(profiles.id, profileId)).limit(1);
+  const [profile] = await db
+    .select()
+    .from(profiles)
+    .where(and(eq(profiles.id, profileId), eq(profiles.userId, userId)))
+    .limit(1);
   if (!job || !profile) return { ok: false, message: "Job or profile no longer exists." };
 
   const profileData = profileDataSchema.parse(profile.data);
@@ -57,7 +61,11 @@ async function draftCoverLetter(
   }
 
   const [job] = await db.select().from(jobs).where(eq(jobs.id, jobId)).limit(1);
-  const [profile] = await db.select().from(profiles).where(eq(profiles.id, profileId)).limit(1);
+  const [profile] = await db
+    .select()
+    .from(profiles)
+    .where(and(eq(profiles.id, profileId), eq(profiles.userId, userId)))
+    .limit(1);
   if (!job || !profile) return { ok: false, message: "Job or profile no longer exists." };
 
   const profileData = profileDataSchema.parse(profile.data);
@@ -67,7 +75,7 @@ async function draftCoverLetter(
   const [existing] = await db
     .select()
     .from(applications)
-    .where(eq(applications.jobId, jobId))
+    .where(and(eq(applications.jobId, jobId), eq(applications.userId, userId)))
     .limit(1);
 
   if (existing) {
@@ -93,7 +101,18 @@ async function trackApplication(
     return { ok: false, message: "Missing job or profile." };
   }
 
-  const [existing] = await db.select().from(applications).where(eq(applications.jobId, jobId)).limit(1);
+  const [profile] = await db
+    .select({ id: profiles.id })
+    .from(profiles)
+    .where(and(eq(profiles.id, profileId), eq(profiles.userId, userId)))
+    .limit(1);
+  if (!profile) return { ok: false, message: "Profile not found." };
+
+  const [existing] = await db
+    .select()
+    .from(applications)
+    .where(and(eq(applications.jobId, jobId), eq(applications.userId, userId)))
+    .limit(1);
   if (existing) return { ok: true };
 
   const [latestMatch] = await db
@@ -126,14 +145,24 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     : [];
   const latestProfile = userProfiles[0];
 
-  const [latestMatch] = await db
-    .select()
-    .from(matches)
-    .where(eq(matches.jobId, id))
-    .orderBy(desc(matches.createdAt))
-    .limit(1);
+  const profileIds = userProfiles.map((profile) => profile.id);
+  const [latestMatch] =
+    profileIds.length > 0
+      ? await db
+          .select()
+          .from(matches)
+          .where(and(eq(matches.jobId, id), inArray(matches.profileId, profileIds)))
+          .orderBy(desc(matches.createdAt))
+          .limit(1)
+      : [];
 
-  const [application] = await db.select().from(applications).where(eq(applications.jobId, id)).limit(1);
+  const [application] = userId
+    ? await db
+        .select()
+        .from(applications)
+        .where(and(eq(applications.jobId, id), eq(applications.userId, userId)))
+        .limit(1)
+    : [];
 
   return (
     <AppShell>
