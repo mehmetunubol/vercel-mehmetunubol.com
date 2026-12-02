@@ -10,6 +10,8 @@ export interface KanbanApplication {
   jobId: string;
   jobTitle: string;
   jobCompany: string;
+  hasCoverLetter?: boolean;
+  hasNotes?: boolean;
 }
 
 export interface KanbanColumn {
@@ -84,7 +86,9 @@ export function KanbanBoard({
               e.preventDefault();
               setDragOverStatus(column.status);
             }}
-            onDragLeave={() => setDragOverStatus((current) => (current === column.status ? null : current))}
+            onDragLeave={() =>
+              setDragOverStatus((current) => (current === column.status ? null : current))
+            }
             onDrop={(e) => {
               e.preventDefault();
               const applicationId = e.dataTransfer.getData("text/plain");
@@ -92,7 +96,9 @@ export function KanbanBoard({
               if (applicationId) move(applicationId, column.status);
             }}
             className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 transition-colors ${
-              dragOverStatus === column.status ? "border-accent bg-accent/5" : "border-border bg-background"
+              dragOverStatus === column.status
+                ? "border-accent bg-accent/5"
+                : "border-border bg-background"
             }`}
           >
             <div className="flex items-center gap-2 px-1">
@@ -122,6 +128,16 @@ export function KanbanBoard({
                     {application.jobTitle}
                   </Link>
                   <p className="truncate text-xs text-muted">{application.jobCompany}</p>
+                  {application.hasCoverLetter || application.hasNotes ? (
+                    <p className="mt-1 text-xs text-muted">
+                      {[
+                        application.hasCoverLetter ? "cover letter" : null,
+                        application.hasNotes ? "notes" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  ) : null}
                   <StatusPicker
                     // Remounts (resetting the local `selected` state below)
                     // whenever the confirmed status changes, instead of an
@@ -133,7 +149,9 @@ export function KanbanBoard({
                   />
                 </Card>
               ))}
-              {column.items.length === 0 ? <p className="px-1 text-xs text-muted">Empty. Drag a card here.</p> : null}
+              {column.items.length === 0 ? (
+                <p className="px-1 text-xs text-muted">Empty. Drag a card here.</p>
+              ) : null}
             </div>
           </div>
         ))}

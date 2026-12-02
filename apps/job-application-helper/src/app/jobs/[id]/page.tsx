@@ -5,12 +5,13 @@ import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
 import { generateCoverLetter } from "@/lib/cover-letter";
 import { db } from "@/lib/db";
-import { applications, jobs, matches, profiles } from "@/lib/db/schema";
+import { applicationStatusEnum, applications, jobs, matches, profiles } from "@/lib/db/schema";
 import { isGeminiQuotaExhaustedForToday } from "@/lib/gemini";
 import { matchJobToProfile, matchRationaleSchema } from "@/lib/matching";
 import { profileDataSchema } from "@/lib/profile-schema";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
+import { CopyButton } from "@/components/copy-button";
 
 function geminiFailureMessage(): string {
   return isGeminiQuotaExhaustedForToday()
@@ -177,6 +178,47 @@ async function trackApplication(
   return { ok: true };
 }
 
+const textareaClass =
+  "w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm transition-colors focus:border-accent focus:outline-none";
+
+async function saveApplicationDetails(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  "use server";
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+
+  const applicationId = formData.get("applicationId");
+  const jobId = formData.get("jobId");
+  const status = formData.get("status");
+  const coverLetter = String(formData.get("coverLetter") ?? "").trim();
+  const notes = String(formData.get("notes") ?? "").trim();
+  if (typeof applicationId !== "string" || typeof jobId !== "string") {
+    return { ok: false, message: "Missing application." };
+  }
+  const statuses = applicationStatusEnum.enumValues as readonly string[];
+  if (typeof status !== "string" || !statuses.includes(status)) {
+    return { ok: false, message: "Unknown status." };
+  }
+
+  const updated = await db
+    .update(applications)
+    .set({
+      status: status as (typeof applicationStatusEnum.enumValues)[number],
+      coverLetter: coverLetter || null,
+      notes: notes || null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
+    .returning({ id: applications.id });
+  if (updated.length === 0) return { ok: false, message: "Application not found." };
+
+  revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/applications");
+  return { ok: true };
+}
+
 export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
@@ -317,13 +359,62 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
           </Card>
         ) : null}
 
-        {application?.coverLetter ? (
+        {application ? (
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Cover letter draft</CardTitle>
+              <CardTitle className="text-base">Your application</CardTitle>
             </CardHeader>
-            <CardContent className="whitespace-pre-wrap text-sm">
-              {application.coverLetter}
+            <CardContent>
+              <ActionForm
+                action={saveApplicationDetails}
+                hiddenFields={{ applicationId: application.id, jobId: job.id }}
+                submitLabel="Save"
+                pendingText="Saving…"
+                successText="Saved."
+                size="sm"
+                className="space-y-4"
+              >
+                <label className="block space-y-1.5">
+                  <span className="text-sm font-medium">Status</span>
+                  <select
+                    name="status"
+                    defaultValue={application.status}
+                    className={`${textareaClass} w-auto capitalize`}
+                  >
+                    {applicationStatusEnum.enumValues.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="cover-letter" className="text-sm font-medium">
+                      Cover letter
+                    </label>
+                    <CopyButton targetId="cover-letter" />
+                  </div>
+                  <textarea
+                    id="cover-letter"
+                    name="coverLetter"
+                    defaultValue={application.coverLetter ?? ""}
+                    placeholder="Draft one with the button above, or write your own."
+                    rows={application.coverLetter ? 14 : 4}
+                    className={textareaClass}
+                  />
+                </div>
+                <label className="block space-y-1.5">
+                  <span className="text-sm font-medium">Notes</span>
+                  <textarea
+                    name="notes"
+                    defaultValue={application.notes ?? ""}
+                    placeholder="Contacts, dates, interview prep…"
+                    rows={4}
+                    className={textareaClass}
+                  />
+                </label>
+              </ActionForm>
             </CardContent>
           </Card>
         ) : null}
