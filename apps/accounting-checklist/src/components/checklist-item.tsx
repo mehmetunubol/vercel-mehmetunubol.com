@@ -6,6 +6,7 @@ import {
   DEFAULT_CREDIT_CARDS,
   resolveDateDefault,
   fieldDefault,
+  isExcludedFromTotal,
   type ChecklistDefaults,
   type ChecklistItemDef,
   type CustomExpense,
@@ -13,6 +14,93 @@ import {
   type RepeatableKey,
 } from "@/lib/checklist";
 import { ItemIcon } from "@/components/checklist-icons";
+import type { ChecklistFile } from "@/lib/files";
+
+// Invoices only: lets an upload be reused in the Report tab.
+export type ReportLinking = {
+  targets: { index: number; title: string }[];
+  // Report item titles this Drive file is already linked into.
+  linkedIn: (driveFileId: string) => string[];
+  onAdd: (file: ChecklistFile, targetIndex: number) => void;
+};
+
+const smallButton =
+  "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 hover:bg-neutral-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-50";
+
+function FileRow({
+  file,
+  defaultTarget,
+  reportLinking,
+  onRemove,
+}: {
+  file: ChecklistFile;
+  defaultTarget?: number;
+  reportLinking?: ReportLinking;
+  onRemove: () => void;
+}) {
+  const [target, setTarget] = useState<number | undefined>(
+    defaultTarget ?? reportLinking?.targets[0]?.index,
+  );
+  const linkedIn = reportLinking?.linkedIn(file.driveFileId) ?? [];
+
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <a
+        href={file.webViewLink}
+        target="_blank"
+        rel="noreferrer"
+        className="min-w-0 break-all text-sm text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent"
+      >
+        {file.name}
+      </a>
+      {file.linkedFrom ? (
+        <span className="rounded-full bg-neutral-500/10 px-1.5 py-0.5 text-[0.65rem] font-medium text-muted">
+          from {file.linkedFrom.checklist === "invoices" ? "Invoices" : file.linkedFrom.checklist}
+        </span>
+      ) : null}
+      {linkedIn.length > 0 ? (
+        <span className="rounded-full bg-accent/10 px-1.5 py-0.5 text-[0.65rem] font-medium text-accent">
+          In Report: {linkedIn.join(", ")}
+        </span>
+      ) : null}
+      <span className="ml-auto flex items-center gap-1.5">
+        {reportLinking && linkedIn.length === 0 && reportLinking.targets.length > 0 ? (
+          <>
+            <select
+              aria-label="Report item"
+              value={target}
+              onChange={(e) => setTarget(Number(e.target.value))}
+              className="max-w-40 rounded-md border border-border bg-transparent px-2 py-1.5 text-xs"
+            >
+              {reportLinking.targets.map((t) => (
+                <option key={t.index} value={t.index}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className={smallButton}
+              disabled={target === undefined}
+              onClick={() => target !== undefined && reportLinking.onAdd(file, target)}
+            >
+              Add to Report
+            </button>
+          </>
+        ) : null}
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={file.linkedFrom ? `Unlink ${file.name}` : `Remove ${file.name}`}
+          title={file.linkedFrom ? "Unlink (the original stays in Invoices)" : "Remove"}
+          className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted transition-colors duration-150 hover:bg-neutral-500/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+        >
+          <TrashIcon />
+        </button>
+      </span>
+    </li>
+  );
+}
 
 function CheckIcon() {
   return (
@@ -105,6 +193,9 @@ export function ChecklistItem({
   onAddEntry,
   onEntryChange,
   onRemoveEntry,
+  onRemoveFile,
+  onToggleExclude,
+  reportLinking,
 }: {
   def: ChecklistItemDef;
   monthState: MonthState;
@@ -116,6 +207,9 @@ export function ChecklistItem({
   onAddEntry: (key: RepeatableKey) => void;
   onEntryChange: (key: RepeatableKey, id: string, patch: Partial<CustomExpense>) => void;
   onRemoveEntry: (key: RepeatableKey, id: string) => void;
+  onRemoveFile: (file: ChecklistFile) => void;
+  onToggleExclude: (index: number, excluded: boolean) => void;
+  reportLinking?: ReportLinking;
 }) {
   const [uploading, setUploading] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -123,6 +217,7 @@ export function ChecklistItem({
   const done = monthState.items[def.index] ?? false;
   const filesForItem = monthState.files.filter((f) => f.itemIndex === def.index);
   const expandable = def.fields.length > 0 || def.hasFile || Boolean(def.repeatableKey);
+  const excluded = isExcludedFromTotal(def, monthState);
 
   // Default entries (e.g. the 3 preset credit cards) show up every month
   // until the user actually edits one — at that point onEntryChange upserts
@@ -175,6 +270,14 @@ export function ChecklistItem({
             <ItemIcon name={def.icon} />
           </span>
           <CardTitle className="truncate text-[0.95rem] font-medium">{def.title}</CardTitle>
+          {excluded ? (
+            <span
+              title="Not counted in the outgoing total"
+              className="shrink-0 rounded-full bg-neutral-500/10 px-1.5 py-0.5 text-[0.65rem] font-medium text-muted"
+            >
+              Not in total
+            </span>
+          ) : null}
         </div>
         <button
           type="button"
@@ -194,6 +297,17 @@ export function ChecklistItem({
       </CardHeader>
       {expandable && expanded ? (
         <CardContent className="grid gap-3 p-4 pt-0 sm:grid-cols-2 sm:p-5 sm:pt-0">
+          {def.excludableFromTotal ? (
+            <label className="flex cursor-pointer items-center gap-2 text-sm sm:col-span-2">
+              <input
+                type="checkbox"
+                checked={excluded}
+                onChange={(e) => onToggleExclude(def.index, e.target.checked)}
+                className="h-4 w-4 accent-[var(--color-accent,currentColor)]"
+              />
+              Paid by credit card — leave out of the total
+            </label>
+          ) : null}
           {def.fields.map((field) => (
             <div key={field.key} className="space-y-1.5">
               <label className="flex items-center gap-1.5 text-xs font-medium text-muted">
@@ -253,6 +367,19 @@ export function ChecklistItem({
                       onChange={(e) => onEntryChange(repeatableKey, entry.id, { dueDate: e.target.value })}
                       className="w-32 shrink-0 rounded-md border border-border bg-transparent px-3 py-2 text-sm transition-colors duration-150 focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-36"
                     />
+                    {repeatableKey === "customExpenses" ? (
+                      <button
+                        type="button"
+                        aria-pressed={Boolean(entry.excludeFromTotal)}
+                        title={entry.excludeFromTotal ? "Paid by card — not counted in the total" : "Counted in the total"}
+                        onClick={() =>
+                          onEntryChange(repeatableKey, entry.id, { excludeFromTotal: !entry.excludeFromTotal })
+                        }
+                        className={`${smallButton} ${entry.excludeFromTotal ? "text-muted line-through" : ""}`}
+                      >
+                        {entry.excludeFromTotal ? "Not in total" : "In total"}
+                      </button>
+                    ) : null}
                     {isReal ? (
                       <button
                         type="button"
@@ -294,18 +421,15 @@ export function ChecklistItem({
                 <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" />
               </div>
               {filesForItem.length > 0 ? (
-                <ul className="space-y-1 pt-1">
+                <ul className="space-y-2 pt-1">
                   {filesForItem.map((f) => (
-                    <li key={f.driveFileId}>
-                      <a
-                        href={f.webViewLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-sm text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent"
-                      >
-                        {f.name}
-                      </a>
-                    </li>
+                    <FileRow
+                      key={f.driveFileId}
+                      file={f}
+                      defaultTarget={def.reportTarget}
+                      reportLinking={reportLinking}
+                      onRemove={() => onRemoveFile(f)}
+                    />
                   ))}
                 </ul>
               ) : null}

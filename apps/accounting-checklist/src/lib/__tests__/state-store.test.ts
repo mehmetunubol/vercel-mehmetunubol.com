@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ChecklistStateStore } from "@/lib/state-store";
-import type { MonthState } from "@/lib/checklist";
+import { emptyMonthState, type MonthState } from "@/lib/checklist";
 
 const file = (itemIndex: number, id: string) => ({
   itemIndex,
@@ -38,7 +38,7 @@ describe("ChecklistStateStore", () => {
   it("accepts a fetched copy when nothing changed locally meanwhile", () => {
     const store = new ChecklistStateStore();
     const v = store.version("invoices");
-    const fetched = { months: { "2026-11": { items: { "1": true }, fields: {}, files: [], customExpenses: [], creditCards: [], autoFilled: [] } } };
+    const fetched = { months: { "2026-11": { ...emptyMonthState(), items: { "1": true } } } };
     expect(store.receive("invoices", fetched, v)).toBe(fetched);
   });
 

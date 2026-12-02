@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { MonthPicker } from "@/components/month-picker";
-import { ChecklistItem } from "@/components/checklist-item";
+import { ChecklistItem, type ReportLinking } from "@/components/checklist-item";
 import { DefaultsPanel } from "@/components/defaults-panel";
 import { PaymentsTotals } from "@/components/payments-totals";
 import {
@@ -13,6 +13,7 @@ import {
   computeItemsTotal,
   currentMonthKey,
   emptyMonthState,
+  incomingFromInvoices,
   parseChecklistDefaults,
   parseChecklistState,
   type ChecklistDefaults,
@@ -24,6 +25,14 @@ import {
 import { createWriteQueue, enqueueWrite, flushWrites } from "@/lib/write-queue";
 import { planReportEmail } from "@/lib/report-email";
 import { ChecklistStateStore } from "@/lib/state-store";
+import {
+  linkFile,
+  linksTo,
+  planRemoval,
+  removeFileEntry,
+  removeLinksTo,
+  type ChecklistFile,
+} from "@/lib/files";
 
 const GMAIL_ERROR_MESSAGES: Record<string, string> = {
   gmail_scope: "Gmail access isn't granted yet — sign out and sign back in once to allow creating drafts.",
@@ -57,6 +66,10 @@ export function ChecklistApp() {
   const [loadError, setLoadError] = useState(false);
   // Latest copy of every loaded checklist — see lib/state-store.ts.
   const [store] = useState(() => new ChecklistStateStore());
+  // Re-render after edits to a checklist that isn't on screen (e.g. linking
+  // an Invoices file into Report), so "In Report" badges update.
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
   // Debounced, ordered writes — see lib/write-queue.ts.
   const defaultsWrites = useRef(createWriteQueue<ChecklistDefaults>());
   const stateWrites = useRef(createWriteQueue<ChecklistState>());
@@ -104,6 +117,34 @@ export function ChecklistApp() {
       .then(setInvoicesState)
       .catch(() => setInvoicesState(null));
   }, [checklist, month]);
+
+  // Loads another checklist's state into the store if it isn't there yet
+  // (e.g. Report, while working on Invoices). Null if it can't be loaded.
+  const ensureLoaded = useCallback(
+    async (key: ChecklistKey): Promise<ChecklistState | null> => {
+      const existing = store.get(key);
+      if (existing) return existing;
+      const versionAtFetchStart = store.version(key);
+      await flushWrites(stateWrites.current);
+      const res = await fetch(`/api/state?checklist=${key}`).catch(() => null);
+      if (!res?.ok) return null;
+      return store.receive(key, parseChecklistState(await res.json()), versionAtFetchStart);
+    },
+    [store],
+  );
+
+  // Invoices shows which uploads are already linked into Report.
+  const stateLoaded = state !== null;
+  useEffect(() => {
+    if (checklist !== "invoices" || !stateLoaded) return;
+    let cancelled = false;
+    void ensureLoaded("report").then(() => {
+      if (!cancelled) rerender();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [checklist, stateLoaded, ensureLoaded]);
 
   function selectChecklist(key: ChecklistKey) {
     // Send edits for the checklist being left right away; the load effect
@@ -183,6 +224,7 @@ export function ChecklistApp() {
     const next = store.update(target.checklist, target.month, mutate);
     if (!next) return;
     if (activeChecklist.current === target.checklist) setState(next);
+    else rerender();
     enqueueWrite(stateWrites.current, `/api/state?checklist=${target.checklist}`, next);
   }
 
@@ -253,6 +295,72 @@ export function ChecklistApp() {
           ];
       return { ...prev, [key]: list, autoFilled: prev.autoFilled.filter((k) => k !== `${key}:${id}`) };
     });
+  }
+
+  async function trashDriveFile(file: ChecklistFile): Promise<void> {
+    const res = await fetch("/api/files", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fileId: file.driveFileId }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setFileNotice(`"${file.name}" was removed from the checklist, but couldn't be moved to Drive's trash — delete it in Drive if you don't need it.`);
+    }
+  }
+
+  async function handleRemoveFile(file: ChecklistFile) {
+    const target = { checklist, month };
+    setFileNotice(null);
+
+    // Only Invoices originals can be linked elsewhere (into Report).
+    let linksElsewhere = 0;
+    if (!file.linkedFrom && checklist === "invoices") {
+      const report = await ensureLoaded("report");
+      if (!report) {
+        setFileNotice("Couldn't check whether this file is used in the Report tab, so nothing was removed. Try again.");
+        return;
+      }
+      linksElsewhere = linksTo(report.months[target.month], file.driveFileId).length;
+    }
+
+    const plan = planRemoval(file, linksElsewhere);
+    const question =
+      plan.kind === "unlink_only"
+        ? `Remove "${file.name}" from this item?\n\nThe original stays in Invoices.`
+        : `Remove "${file.name}"?\n\nThe file moves to Google Drive's trash (restorable for 30 days), and you can upload a new one.`;
+    if (!window.confirm(question)) return;
+
+    if (plan.kind === "ask") {
+      const alsoReport = window.confirm(
+        `"${file.name}" is also attached in the Report tab.\n\nOK: remove it there too and move the file to Drive's trash.\nCancel: remove it from Invoices only and keep it in Report.`,
+      );
+      updateMonthState((prev) => removeFileEntry(prev, file.itemIndex, file.driveFileId), target);
+      if (alsoReport) {
+        updateMonthState((prev) => removeLinksTo(prev, file.driveFileId), { checklist: "report", month: target.month });
+        await trashDriveFile(file);
+      }
+      return;
+    }
+
+    updateMonthState((prev) => removeFileEntry(prev, file.itemIndex, file.driveFileId), target);
+    if (plan.kind === "trash") await trashDriveFile(file);
+  }
+
+  async function handleAddToReport(file: ChecklistFile, targetIndex: number) {
+    const target = { checklist: "report" as const, month };
+    setFileNotice(null);
+    if (!(await ensureLoaded("report"))) {
+      setFileNotice("Couldn't load the Report tab — try again.");
+      return;
+    }
+    updateMonthState(
+      (prev) => linkFile(prev, file, targetIndex, { checklist: "invoices", itemIndex: file.itemIndex }),
+      target,
+    );
+  }
+
+  function handleToggleExclude(index: number, excluded: boolean) {
+    updateMonthState((prev) => ({ ...prev, excludeFromTotal: { ...prev.excludeFromTotal, [index]: excluded } }));
   }
 
   function handleRemoveEntry(key: RepeatableKey, id: string) {
@@ -374,12 +482,22 @@ export function ChecklistApp() {
 
   const allDone = doneCount === items.length;
 
-  const invoicesMonthState = invoicesState?.months?.[month];
-  const incomingEuro = invoicesMonthState?.fields.euro;
-  const incomingTry = invoicesMonthState?.fields.bankAmount;
-  const incomingRate = invoicesMonthState?.fields.alisKur;
+  const reportItems = CHECKLISTS.report.items;
+  const reportLinking: ReportLinking | undefined =
+    checklist === "invoices"
+      ? {
+          targets: reportItems.filter((i) => i.hasFile).map((i) => ({ index: i.index, title: i.title })),
+          linkedIn: (driveFileId) =>
+            linksTo(store.get("report")?.months[month], driveFileId).map(
+              (f) => reportItems.find((i) => i.index === f.itemIndex)?.title ?? "Report",
+            ),
+          onAdd: (file, targetIndex) => void handleAddToReport(file, targetIndex),
+        }
+      : undefined;
+
+  const incoming = incomingFromInvoices(invoicesState?.months?.[month]);
   const outgoingTotal = computeItemsTotal(items, monthState, defaults, month);
-  const netAmount = (Number(incomingTry) || 0) - outgoingTotal;
+  const netAmount = incoming.totalTry - outgoingTotal;
 
   return (
     <div className="space-y-6">
@@ -474,6 +592,11 @@ export function ChecklistApp() {
           onCreditCardDefaultChange={handleCreditCardDefaultChange}
         />
       ) : null}
+      {fileNotice ? (
+        <div role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+          {fileNotice}
+        </div>
+      ) : null}
       {monthState.summary ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <span className="text-muted">Summary ready:</span>
@@ -496,27 +619,49 @@ export function ChecklistApp() {
         </div>
       ) : null}
       <div className="space-y-4">
-        {items.map((def) => (
-          <ChecklistItem
-            key={def.index}
-            def={def}
-            monthState={monthState}
-            defaults={defaults}
-            month={month}
-            onToggle={handleToggle}
-            onFieldChange={handleFieldChange}
-            onUpload={handleUpload}
-            onAddEntry={handleAddEntry}
-            onEntryChange={handleEntryChange}
-            onRemoveEntry={handleRemoveEntry}
-          />
-        ))}
+        {items.map((def, i) => {
+          // A heading wherever the section changes (e.g. one per customer).
+          const startsSection = def.section !== undefined && def.section !== items[i - 1]?.section;
+          const sectionItems = startsSection ? items.filter((d) => d.section === def.section) : [];
+          const sectionDone = sectionItems.filter((d) => monthState.items[d.index]).length;
+          return (
+            <div key={def.index} className="space-y-4">
+              {startsSection ? (
+                <h2
+                  className={`flex items-baseline justify-between gap-3 text-sm font-semibold ${i > 0 ? "pt-4" : ""}`}
+                >
+                  <span>{def.section}</span>
+                  <span className="text-xs font-medium text-muted tabular-nums">
+                    {sectionDone}/{sectionItems.length}
+                  </span>
+                </h2>
+              ) : null}
+              <ChecklistItem
+                def={def}
+                monthState={monthState}
+                defaults={defaults}
+                month={month}
+                onToggle={handleToggle}
+                onFieldChange={handleFieldChange}
+                onUpload={handleUpload}
+                onAddEntry={handleAddEntry}
+                onEntryChange={handleEntryChange}
+                onRemoveEntry={handleRemoveEntry}
+                onRemoveFile={handleRemoveFile}
+                onToggleExclude={handleToggleExclude}
+                reportLinking={reportLinking}
+              />
+            </div>
+          );
+        })}
       </div>
       {checklist === "payments" ? (
         <PaymentsTotals
-          incomingEuro={incomingEuro}
-          incomingTry={incomingTry}
-          incomingRate={incomingRate}
+          incomingEuro={incoming.euro}
+          incomingRate={incoming.rate}
+          brainrocketTry={incoming.brainrocketTry}
+          deparsoftTry={incoming.deparsoftTry}
+          incomingTotalTry={incoming.totalTry}
           outgoingTotal={outgoingTotal}
           netAmount={netAmount}
         />

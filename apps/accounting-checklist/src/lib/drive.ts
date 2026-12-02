@@ -235,6 +235,12 @@ export async function downloadFile(
   };
 }
 
+// Moves an upload to Drive's trash (restorable for 30 days) rather than
+// deleting it outright. drive.file scope: only files this app created.
+export async function trashFile(accessToken: string, fileId: string): Promise<void> {
+  await driveClient(accessToken).files.update({ fileId, requestBody: { trashed: true } });
+}
+
 export async function uploadFile(
   accessToken: string,
   monthFolderId: string,
