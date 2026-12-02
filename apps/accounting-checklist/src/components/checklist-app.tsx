@@ -13,6 +13,7 @@ import {
   computeItemsTotal,
   currentMonthKey,
   emptyMonthState,
+  incomingFromInvoices,
   parseChecklistDefaults,
   parseChecklistState,
   type ChecklistDefaults,
@@ -374,12 +375,9 @@ export function ChecklistApp() {
 
   const allDone = doneCount === items.length;
 
-  const invoicesMonthState = invoicesState?.months?.[month];
-  const incomingEuro = invoicesMonthState?.fields.euro;
-  const incomingTry = invoicesMonthState?.fields.bankAmount;
-  const incomingRate = invoicesMonthState?.fields.alisKur;
+  const incoming = incomingFromInvoices(invoicesState?.months?.[month]);
   const outgoingTotal = computeItemsTotal(items, monthState, defaults, month);
-  const netAmount = (Number(incomingTry) || 0) - outgoingTotal;
+  const netAmount = incoming.totalTry - outgoingTotal;
 
   return (
     <div className="space-y-6">
@@ -496,27 +494,46 @@ export function ChecklistApp() {
         </div>
       ) : null}
       <div className="space-y-4">
-        {items.map((def) => (
-          <ChecklistItem
-            key={def.index}
-            def={def}
-            monthState={monthState}
-            defaults={defaults}
-            month={month}
-            onToggle={handleToggle}
-            onFieldChange={handleFieldChange}
-            onUpload={handleUpload}
-            onAddEntry={handleAddEntry}
-            onEntryChange={handleEntryChange}
-            onRemoveEntry={handleRemoveEntry}
-          />
-        ))}
+        {items.map((def, i) => {
+          // A heading wherever the section changes (e.g. one per customer).
+          const startsSection = def.section !== undefined && def.section !== items[i - 1]?.section;
+          const sectionItems = startsSection ? items.filter((d) => d.section === def.section) : [];
+          const sectionDone = sectionItems.filter((d) => monthState.items[d.index]).length;
+          return (
+            <div key={def.index} className="space-y-4">
+              {startsSection ? (
+                <h2
+                  className={`flex items-baseline justify-between gap-3 text-sm font-semibold ${i > 0 ? "pt-4" : ""}`}
+                >
+                  <span>{def.section}</span>
+                  <span className="text-xs font-medium text-muted tabular-nums">
+                    {sectionDone}/{sectionItems.length}
+                  </span>
+                </h2>
+              ) : null}
+              <ChecklistItem
+                def={def}
+                monthState={monthState}
+                defaults={defaults}
+                month={month}
+                onToggle={handleToggle}
+                onFieldChange={handleFieldChange}
+                onUpload={handleUpload}
+                onAddEntry={handleAddEntry}
+                onEntryChange={handleEntryChange}
+                onRemoveEntry={handleRemoveEntry}
+              />
+            </div>
+          );
+        })}
       </div>
       {checklist === "payments" ? (
         <PaymentsTotals
-          incomingEuro={incomingEuro}
-          incomingTry={incomingTry}
-          incomingRate={incomingRate}
+          incomingEuro={incoming.euro}
+          incomingRate={incoming.rate}
+          brainrocketTry={incoming.brainrocketTry}
+          deparsoftTry={incoming.deparsoftTry}
+          incomingTotalTry={incoming.totalTry}
           outgoingTotal={outgoingTotal}
           netAmount={netAmount}
         />

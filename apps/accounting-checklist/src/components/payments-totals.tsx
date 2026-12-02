@@ -9,14 +9,18 @@ function formatNumber(value: string | number | undefined): string {
 
 export function PaymentsTotals({
   incomingEuro,
-  incomingTry,
   incomingRate,
+  brainrocketTry,
+  deparsoftTry,
+  incomingTotalTry,
   outgoingTotal,
   netAmount,
 }: {
   incomingEuro: string | number | undefined;
-  incomingTry: string | number | undefined;
   incomingRate: string | number | undefined;
+  brainrocketTry: number | undefined;
+  deparsoftTry: number | undefined;
+  incomingTotalTry: number;
   outgoingTotal: number;
   netAmount: number;
 }) {
@@ -27,16 +31,18 @@ export function PaymentsTotals({
       <CardHeader>
         <CardTitle className="text-base">Monthly totals</CardTitle>
         <p className="text-sm text-muted">
-          Incoming is pulled from Invoices → SMM for the same month, for reference only.
+          Incoming is pulled from the Invoices tab for the same month (Brainrocket and Deparsoft),
+          for reference only.
         </p>
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-3">
         <div className="space-y-1 rounded-lg border border-border p-4">
-          <div className="text-xs font-medium text-muted">Incoming (SMM invoice, reference)</div>
-          <div className="text-lg font-semibold tabular-nums">€{formatNumber(incomingEuro)}</div>
+          <div className="text-xs font-medium text-muted">Incoming (reference)</div>
+          <div className="text-lg font-semibold tabular-nums">₺{formatNumber(incomingTotalTry)}</div>
           <div className="text-sm tabular-nums text-muted">
-            ₺{formatNumber(incomingTry)} @ {formatNumber(incomingRate)}
+            Brainrocket ₺{formatNumber(brainrocketTry)} (€{formatNumber(incomingEuro)} @ {formatNumber(incomingRate)})
           </div>
+          <div className="text-sm tabular-nums text-muted">Deparsoft ₺{formatNumber(deparsoftTry)}</div>
         </div>
         <div className="space-y-1 rounded-lg border border-border p-4">
           <div className="text-xs font-medium text-muted">Outgoing (payments total)</div>

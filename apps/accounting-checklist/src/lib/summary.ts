@@ -27,8 +27,10 @@ function formatAmount(value: string | number | undefined): string {
 
 export type SummaryTotals = {
   incomingEuro: string | number | undefined;
-  incomingTry: string | number | undefined;
   incomingRate: string | number | undefined;
+  brainrocketTry: number | undefined;
+  deparsoftTry: number | undefined;
+  incomingTotalTry: number;
   outgoingTotal: number;
   netAmount: number;
 };
@@ -36,7 +38,9 @@ export type SummaryTotals = {
 function renderTotalsSection(totals: SummaryTotals): string {
   return `<h2>Monthly totals</h2>
   <table border="1" cellpadding="8" cellspacing="0" style="border-collapse:collapse;width:100%;">
-    <tr><th align="left">Incoming (SMM invoice, reference)</th><td>€${formatAmount(totals.incomingEuro)} — ₺${formatAmount(totals.incomingTry)} @ ${formatAmount(totals.incomingRate)}</td></tr>
+    <tr><th align="left">Incoming — Brainrocket (reference)</th><td>€${formatAmount(totals.incomingEuro)} — ₺${formatAmount(totals.brainrocketTry)} @ ${formatAmount(totals.incomingRate)}</td></tr>
+    <tr><th align="left">Incoming — Deparsoft (reference)</th><td>₺${formatAmount(totals.deparsoftTry)}</td></tr>
+    <tr><th align="left">Incoming total</th><td>₺${formatAmount(totals.incomingTotalTry)}</td></tr>
     <tr><th align="left">Outgoing (payments total)</th><td>₺${formatAmount(totals.outgoingTotal)}</td></tr>
     <tr><th align="left">Net</th><td>₺${formatAmount(totals.netAmount)}</td></tr>
   </table>`;
@@ -50,7 +54,12 @@ export function buildSummaryHtml(
   totals?: SummaryTotals,
 ): string {
   const rows = def.items
-    .map((item) => {
+    .map((item, i) => {
+      // Customer/section heading wherever the section changes.
+      const sectionRow =
+        item.section !== undefined && item.section !== def.items[i - 1]?.section
+          ? `<tr><td colspan="2" style="padding-top:16px;"><h2 style="margin:0;">${escapeHtml(item.section)}</h2></td></tr>`
+          : "";
       const done = monthState.items[item.index] ?? false;
       const checkbox = done ? "☑" : "☐";
       const fieldLines = item.fields
@@ -90,7 +99,7 @@ export function buildSummaryHtml(
         repeatableHtml = renderEntries([...real, ...virtual]);
       }
 
-      return `<tr>
+      return `${sectionRow}<tr>
         <td style="font-size:18px;">${checkbox}</td>
         <td>
           <div style="font-weight:bold;">${escapeHtml(item.title)}</div>

@@ -11,6 +11,7 @@ import {
   CHECKLISTS,
   computeItemsTotal,
   emptyMonthState,
+  incomingFromInvoices,
   isChecklistKey,
 } from "@/lib/checklist";
 import { buildSummaryHtml, type SummaryTotals } from "@/lib/summary";
@@ -38,15 +39,16 @@ export async function POST(req: NextRequest) {
   if (checklist === "payments") {
     const invoicesFolderId = await getOrCreateChecklistFolder(accessToken, "invoices");
     const invoicesState = await readState(accessToken, invoicesFolderId);
-    const invoicesMonthState = invoicesState.months[month];
+    const incoming = incomingFromInvoices(invoicesState.months[month]);
     const outgoingTotal = computeItemsTotal(CHECKLISTS.payments.items, monthState, defaults, month);
-    const incomingTry = invoicesMonthState?.fields.bankAmount;
     totals = {
-      incomingEuro: invoicesMonthState?.fields.euro,
-      incomingTry,
-      incomingRate: invoicesMonthState?.fields.alisKur,
+      incomingEuro: incoming.euro,
+      incomingRate: incoming.rate,
+      brainrocketTry: incoming.brainrocketTry,
+      deparsoftTry: incoming.deparsoftTry,
+      incomingTotalTry: incoming.totalTry,
       outgoingTotal,
-      netAmount: (Number(incomingTry) || 0) - outgoingTotal,
+      netAmount: incoming.totalTry - outgoingTotal,
     };
   }
 

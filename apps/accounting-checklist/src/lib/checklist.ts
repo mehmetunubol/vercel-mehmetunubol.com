@@ -27,6 +27,8 @@ export type ChecklistItemDef = {
   addEntryLabel?: string;
   // Turkish name used in the accountant email (Report checklist).
   emailLabel?: string;
+  // Groups consecutive items under a heading (e.g. one per customer).
+  section?: string;
 };
 
 export type ChecklistKey = "invoices" | "payments" | "report";
@@ -39,8 +41,10 @@ export type ChecklistDef = {
   items: ChecklistItemDef[];
 };
 
+// Grouped by customer: each section is one customer's monthly invoicing flow.
 const INVOICE_ITEMS: ChecklistItemDef[] = [
   {
+    section: "Brainrocket",
     index: 1,
     title: "Binance TR declaration (beyan)",
     icon: "flag",
@@ -48,6 +52,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     hasFile: false,
   },
   {
+    section: "Brainrocket",
     index: 2,
     title: "Deposit screenshot",
     icon: "camera",
@@ -59,6 +64,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     fileLabel: "Deposit screenshot",
   },
   {
+    section: "Brainrocket",
     index: 3,
     title: "Conversion USDT → TRY",
     icon: "refresh",
@@ -71,6 +77,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     fileLabel: "Conversion screenshot",
   },
   {
+    section: "Brainrocket",
     index: 4,
     title: "SMM (Serbest Meslek Makbuzu)",
     icon: "receipt",
@@ -85,6 +92,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     fileLabel: "SMM receipt (SMM makbuz)",
   },
   {
+    section: "Brainrocket",
     index: 5,
     title: "Send to bank",
     icon: "bank",
@@ -94,6 +102,35 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
     ],
     hasFile: true,
     fileLabel: "Bank receipt (dekont)",
+  },
+  // Deparsoft is paid in TL directly — no crypto/conversion steps. New,
+  // unused indexes (6–8) keep Brainrocket's saved months untouched.
+  {
+    section: "Deparsoft",
+    index: 6,
+    title: "Internal invoice (iç fatura)",
+    icon: "receipt",
+    fields: [],
+    hasFile: true,
+    fileLabel: "Deparsoft internal invoice",
+  },
+  {
+    section: "Deparsoft",
+    index: 7,
+    title: "SMM (Serbest Meslek Makbuzu)",
+    icon: "receipt",
+    fields: [],
+    hasFile: true,
+    fileLabel: "Deparsoft SMM receipt (SMM makbuz)",
+  },
+  {
+    section: "Deparsoft",
+    index: 8,
+    title: "Payment received (dekont)",
+    icon: "bank",
+    fields: [{ key: "deparsoftDekontAmount", label: "Amount received (TL)", type: "number" }],
+    hasFile: true,
+    fileLabel: "Deparsoft bank receipt (dekont)",
   },
 ];
 
@@ -435,6 +472,26 @@ export function fieldDefault(
   const builtin = field.builtinDefault;
   if (builtin && monthKey >= builtin.since) return resolveFieldDefault(field.type, monthKey, builtin.value);
   return undefined;
+}
+
+// Incoming money for a month, from the Invoices checklist — shown for
+// reference beside Payments' outgoing total. Brainrocket: EUR via SMM,
+// TL as sent to the bank. Deparsoft: TL received.
+export function incomingFromInvoices(invoicesMonth: MonthState | undefined) {
+  const num = (v: string | number | undefined) => {
+    if (v === undefined || v === "") return undefined;
+    const n = Number(v);
+    return Number.isNaN(n) ? undefined : n;
+  };
+  const brainrocketTry = num(invoicesMonth?.fields.bankAmount);
+  const deparsoftTry = num(invoicesMonth?.fields.deparsoftDekontAmount);
+  return {
+    euro: invoicesMonth?.fields.euro,
+    rate: invoicesMonth?.fields.alisKur,
+    brainrocketTry,
+    deparsoftTry,
+    totalTry: (brainrocketTry ?? 0) + (deparsoftTry ?? 0),
+  };
 }
 
 // Sums every numeric field/entry across a checklist's items for one month —
