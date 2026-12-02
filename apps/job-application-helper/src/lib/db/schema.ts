@@ -3,6 +3,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -134,6 +135,25 @@ export const jobs = pgTable(
     trackedBoardId: uuid("tracked_board_id").references(() => trackedBoards.id),
   },
   (table) => [uniqueIndex("jobs_source_external_id_idx").on(table.source, table.externalId)],
+);
+
+export const dismissReasonEnum = pgEnum("dismiss_reason", ["discarded", "expired"]);
+
+// Jobs removed from the shared pool, remembered by their source identity so a
+// later sync doesn't re-insert them: "discarded" by a user on /jobs, or
+// "expired" by the cleanup cron. Rows are pruned after a while (see
+// src/lib/dismissed.ts), after which the posting can come back if still live.
+export const dismissedJobs = pgTable(
+  "dismissed_jobs",
+  {
+    source: jobSourceEnum("source").notNull(),
+    externalId: varchar("external_id", { length: 256 }).notNull(),
+    title: varchar("title", { length: 256 }),
+    company: varchar("company", { length: 256 }),
+    reason: dismissReasonEnum("reason").notNull(),
+    dismissedAt: timestamp("dismissed_at").defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.source, table.externalId] })],
 );
 
 export const matches = pgTable("matches", {
