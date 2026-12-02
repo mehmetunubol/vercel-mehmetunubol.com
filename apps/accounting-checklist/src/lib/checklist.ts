@@ -29,6 +29,13 @@ export type ChecklistItemDef = {
   emailLabel?: string;
   // Groups consecutive items under a heading (e.g. one per customer).
   section?: string;
+  // Invoices: the Report item this item's uploads are usually sent to —
+  // only pre-selects "Add to Report"; any Report document item can be picked.
+  reportTarget?: number;
+  // Payments: amounts that may already be counted inside a credit card
+  // statement can be left out of the outgoing total, per month.
+  excludableFromTotal?: boolean;
+  excludeFromTotalByDefault?: boolean;
 };
 
 export type ChecklistKey = "invoices" | "payments" | "report";
@@ -79,6 +86,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
   {
     section: "Brainrocket",
     index: 4,
+    reportTarget: 1,
     title: "SMM (Serbest Meslek Makbuzu)",
     icon: "receipt",
     fields: [
@@ -108,6 +116,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
   {
     section: "Deparsoft",
     index: 6,
+    reportTarget: 2,
     title: "Internal invoice (iç fatura)",
     icon: "receipt",
     fields: [],
@@ -117,6 +126,7 @@ const INVOICE_ITEMS: ChecklistItemDef[] = [
   {
     section: "Deparsoft",
     index: 7,
+    reportTarget: 2,
     title: "SMM (Serbest Meslek Makbuzu)",
     icon: "receipt",
     fields: [],
@@ -161,6 +171,9 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
   {
     index: 2,
     title: "Bağkur",
+    excludableFromTotal: true,
+    // Paid by credit card — already counted in that card's statement.
+    excludeFromTotalByDefault: true,
     icon: "shield",
     fields: [
       { key: "bagkurAmount", label: "Amount", type: "number" },
@@ -172,6 +185,7 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
   {
     index: 3,
     title: "Financial advisor (mali müşavir)",
+    excludableFromTotal: true,
     icon: "briefcase",
     fields: [
       { key: "maliMusavirAmount", label: "Amount", type: "number" },
@@ -187,6 +201,7 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
   {
     index: 4,
     title: "Rent — home (ev kirası)",
+    excludableFromTotal: true,
     icon: "home",
     fields: [
       { key: "kiraAmount", label: "Amount", type: "number", builtinDefault: { value: 38000, since: RENT_SPLIT_MONTH } },
@@ -198,6 +213,7 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
   {
     index: 8,
     title: "Rent — office (ofis kirası)",
+    excludableFromTotal: true,
     icon: "office",
     fields: [
       { key: "ofisKiraAmount", label: "Amount", type: "number", builtinDefault: { value: 12000, since: RENT_SPLIT_MONTH } },
@@ -209,6 +225,7 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
   {
     index: 5,
     title: "Money sent to wife",
+    excludableFromTotal: true,
     icon: "heart",
     fields: [
       { key: "wifeAmount", label: "Amount", type: "number" },
@@ -355,6 +372,8 @@ const customExpenseSchema = z.object({
   amount: z.union([z.string(), z.number()]).optional(),
   dueDate: z.string().optional(),
   done: z.boolean().default(false),
+  // Paid by credit card — already inside that card's amount.
+  excludeFromTotal: z.boolean().optional(),
 });
 
 const monthStateSchema = z.object({
@@ -367,9 +386,15 @@ const monthStateSchema = z.object({
         driveFileId: z.string(),
         name: z.string(),
         webViewLink: z.string(),
+        // Set when this entry reuses another checklist's upload (e.g. an
+        // Invoices SMM linked into Report) instead of a separate copy.
+        linkedFrom: z.object({ checklist: z.string(), itemIndex: z.number() }).optional(),
       }),
     )
     .default([]),
+  // Per-month override of "leave this item out of the outgoing total",
+  // keyed by item index; falls back to the item's built-in default.
+  excludeFromTotal: z.record(z.string(), z.boolean()).default({}),
   customExpenses: z.array(customExpenseSchema).default([]),
   creditCards: z.array(customExpenseSchema).default([]),
   summary: z.object({ fileId: z.string(), webViewLink: z.string() }).optional(),
@@ -391,7 +416,7 @@ export type CustomExpense = z.infer<typeof customExpenseSchema>;
 export const EMPTY_STATE: ChecklistState = { months: {} };
 
 export function emptyMonthState(): MonthState {
-  return { items: {}, fields: {}, files: [], customExpenses: [], creditCards: [], autoFilled: [] };
+  return { items: {}, fields: {}, files: [], excludeFromTotal: {}, customExpenses: [], creditCards: [], autoFilled: [] };
 }
 
 export function currentMonthKey(now = new Date()): string {
@@ -494,6 +519,11 @@ export function incomingFromInvoices(invoicesMonth: MonthState | undefined) {
   };
 }
 
+export function isExcludedFromTotal(item: ChecklistItemDef, monthState: MonthState): boolean {
+  if (!item.excludableFromTotal) return false;
+  return monthState.excludeFromTotal[item.index] ?? item.excludeFromTotalByDefault ?? false;
+}
+
 // Sums every numeric field/entry across a checklist's items for one month —
 // used to total up "outgoing" payments, including default-filled blanks
 // (fieldDefault) so the total matches what the UI shows.
@@ -506,8 +536,9 @@ export function computeItemsTotal(
   let total = 0;
 
   for (const item of items) {
+    const excluded = isExcludedFromTotal(item, monthState);
     for (const field of item.fields) {
-      if (field.type !== "number") continue;
+      if (excluded || field.type !== "number") continue;
       const raw = monthState.fields[field.key] ?? fieldDefault(field, monthKey, defaults);
       const num = Number(raw);
       if (raw !== undefined && raw !== "" && !Number.isNaN(num)) total += num;
@@ -515,6 +546,7 @@ export function computeItemsTotal(
 
     if (item.repeatableKey === "customExpenses") {
       for (const entry of monthState.customExpenses) {
+        if (entry.excludeFromTotal) continue;
         const num = Number(entry.amount);
         if (entry.amount !== undefined && entry.amount !== "" && !Number.isNaN(num)) total += num;
       }
