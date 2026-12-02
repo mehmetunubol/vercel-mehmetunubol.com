@@ -1,4 +1,4 @@
-import { and, ilike, not, or, type SQL } from "drizzle-orm";
+import { and, eq, ilike, not, or, type SQL } from "drizzle-orm";
 import { jobs } from "@/lib/db/schema";
 
 export interface SearchPreferenceFilter {
@@ -36,9 +36,22 @@ export function preferenceWhereClause(prefs: SearchPreferenceFilter): SQL | unde
     clauses.push(not(textMatches(keyword)));
   }
 
-  const locationNeedles = prefs.remoteOnly ? [...prefs.locations, "remote"] : prefs.locations;
-  if (locationNeedles.length > 0) {
-    clauses.push(or(...locationNeedles.map((location) => ilike(jobs.location, `%${escapeLike(location)}%`)))!);
+  // A job passes the location filter if its location contains one of the
+  // listed places, or — with remoteOnly on — if it is remote. "Remote" is
+  // detected from the location, the title (e.g. "Engineer (Remote)"), or the
+  // source being remote-only (RemoteOK).
+  const locationMatches: SQL[] = prefs.locations.map((location) =>
+    ilike(jobs.location, `%${escapeLike(location)}%`),
+  );
+  if (prefs.remoteOnly) {
+    locationMatches.push(
+      ilike(jobs.location, "%remote%"),
+      ilike(jobs.title, "%remote%"),
+      eq(jobs.source, "remoteok"),
+    );
+  }
+  if (locationMatches.length > 0) {
+    clauses.push(or(...locationMatches)!);
   }
 
   if (clauses.length === 0) return undefined;

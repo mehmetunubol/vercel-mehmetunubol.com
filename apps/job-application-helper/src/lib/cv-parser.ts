@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { gemini, withGeminiRetry } from "@/lib/gemini";
+import { gemini, safeJsonParse, withGeminiRetry } from "@/lib/gemini";
 import { profileDataSchema, type ProfileData } from "@/lib/profile-schema";
 
 const responseSchema = z.toJSONSchema(profileDataSchema);
@@ -27,6 +27,6 @@ export async function parseCvPdf(base64: string): Promise<ProfileData | null> {
   );
 
   if (!response?.text) return null;
-  const parsed = profileDataSchema.safeParse(JSON.parse(response.text));
+  const parsed = profileDataSchema.safeParse(safeJsonParse(response.text));
   return parsed.success ? parsed.data : null;
 }

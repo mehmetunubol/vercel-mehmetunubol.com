@@ -9,7 +9,13 @@ import { profileDataSchema } from "@/lib/profile-schema";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 
-async function fetchFromWeb(_prevState: ActionResult | null, _formData: FormData): Promise<ActionResult> {
+// Matches serverActions.bodySizeLimit in next.config.ts (minus form overhead).
+const MAX_CV_BYTES = 4 * 1024 * 1024 - 64 * 1024;
+
+async function fetchFromWeb(
+  _prevState: ActionResult | null,
+  _formData: FormData,
+): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
   if (!userId) return { ok: false, message: "Not signed in." };
@@ -41,7 +47,10 @@ async function fetchFromWeb(_prevState: ActionResult | null, _formData: FormData
   }
   const parsed = profileDataSchema.safeParse(await upstream.json().catch(() => null));
   if (!parsed.success) {
-    return { ok: false, message: "mehmetunubol.com returned a profile in an unexpected shape — not saved." };
+    return {
+      ok: false,
+      message: "mehmetunubol.com returned a profile in an unexpected shape — not saved.",
+    };
   }
   const data = parsed.data;
 
@@ -55,7 +64,10 @@ async function fetchFromWeb(_prevState: ActionResult | null, _formData: FormData
   return { ok: true };
 }
 
-async function uploadCv(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+async function uploadCv(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
   if (!userId) return { ok: false, message: "Not signed in." };
@@ -64,11 +76,17 @@ async function uploadCv(_prevState: ActionResult | null, formData: FormData): Pr
   if (!(file instanceof File) || file.type !== "application/pdf") {
     return { ok: false, message: "Choose a PDF file first." };
   }
+  if (file.size > MAX_CV_BYTES) {
+    return { ok: false, message: "That PDF is over 4 MB — export a smaller one and try again." };
+  }
 
   const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
   const data = await parseCvPdf(base64);
   if (!data) {
-    return { ok: false, message: "Couldn't parse that PDF (Gemini error or quota limit) — try again." };
+    return {
+      ok: false,
+      message: "Couldn't parse that PDF (Gemini error or quota limit) — try again.",
+    };
   }
 
   await db.insert(profiles).values({
@@ -85,7 +103,11 @@ async function uploadCv(_prevState: ActionResult | null, formData: FormData): Pr
 export default async function ProfilePage() {
   const userId = await requireUserId();
   const userProfiles = userId
-    ? await db.select().from(profiles).where(eq(profiles.userId, userId)).orderBy(desc(profiles.createdAt))
+    ? await db
+        .select()
+        .from(profiles)
+        .where(eq(profiles.userId, userId))
+        .orderBy(desc(profiles.createdAt))
     : [];
 
   return (
@@ -104,7 +126,12 @@ export default async function ProfilePage() {
               <CardTitle className="text-base">Fetch from mehmetunubol.com</CardTitle>
             </CardHeader>
             <CardContent>
-              <ActionForm action={fetchFromWeb} submitLabel="Fetch profile" pendingText="Fetching…" size="sm" />
+              <ActionForm
+                action={fetchFromWeb}
+                submitLabel="Fetch profile"
+                pendingText="Fetching…"
+                size="sm"
+              />
             </CardContent>
           </Card>
 
@@ -125,8 +152,12 @@ export default async function ProfilePage() {
                   name="file"
                   accept="application/pdf"
                   required
+                  aria-describedby="cv-size-hint"
                   className="w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-accent-foreground"
                 />
+                <p id="cv-size-hint" className="text-xs text-muted">
+                  PDF up to 4 MB.
+                </p>
               </ActionForm>
             </CardContent>
           </Card>

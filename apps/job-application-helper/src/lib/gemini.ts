@@ -2,6 +2,23 @@ import { ApiError, GoogleGenAI } from "@google/genai";
 
 export const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
+/**
+ * Parses a JSON-mode response, tolerating a ```json fence around it; returns
+ * undefined instead of throwing on malformed output so callers can report a
+ * normal "Gemini failed" message rather than crash the action.
+ */
+export function safeJsonParse(text: string): unknown {
+  const unfenced = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+  try {
+    return JSON.parse(unfenced);
+  } catch {
+    return undefined;
+  }
+}
+
 // Free-tier models to try, in priority order. Each has its own daily quota
 // (see isDailyQuotaError below), so when the primary model's quota is
 // exhausted, calls fall back to the next one instead of failing outright.
@@ -61,7 +78,9 @@ function retryDelayMsFromError(error: unknown): number | null {
 // later call (across every feature) fails fast without wasting a request
 // that's certain to be rejected anyway.
 function isDailyQuotaError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("GenerateRequestsPerDayPerProjectPerModel");
+  return (
+    error instanceof Error && error.message.includes("GenerateRequestsPerDayPerProjectPerModel")
+  );
 }
 
 function nextUtcMidnight(): number {
@@ -125,7 +144,9 @@ export async function withGeminiRetry<T>(
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const model = getActiveGeminiModel();
     if (!model) {
-      console.error("Gemini daily quota already exhausted on every configured model — skipping call.");
+      console.error(
+        "Gemini daily quota already exhausted on every configured model — skipping call.",
+      );
       return null;
     }
 
@@ -135,7 +156,10 @@ export async function withGeminiRetry<T>(
     } catch (error) {
       if (isDailyQuotaError(error)) {
         dailyQuotaExhaustedUntil.set(model, nextUtcMidnight());
-        console.error(`Gemini daily quota exhausted for ${model}, trying next configured model:`, error);
+        console.error(
+          `Gemini daily quota exhausted for ${model}, trying next configured model:`,
+          error,
+        );
         continue;
       }
       if (attempt === attempts) {

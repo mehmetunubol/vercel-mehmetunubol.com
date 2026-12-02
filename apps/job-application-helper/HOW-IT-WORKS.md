@@ -45,7 +45,13 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
 
 All four write into the same `jobs` table via `upsertJobs()`
 (`src/lib/jobs.ts`) — re-syncing an existing job updates it in place instead
-of duplicating it.
+of duplicating it. Before inserting, `prepareJobsForUpsert()` keeps one row
+per `(source, externalId)` in the batch (the last one), truncates title /
+company / location to 256 characters, and drops rows whose `externalId` is
+empty or longer than 256 characters.
+
+Locations: every RemoteOK job, and every Arbeitnow job flagged `remote`, is
+stored with "Remote" in its location (`Remote`, or `Remote (<region>)`).
 
 ## Adding a tracked board
 
@@ -200,8 +206,10 @@ everything that's already in the database:
   it also matched a keyword.
 - **Locations** — a job's location must contain at least one of these
   strings. Leave empty to allow any location.
-- **Remote only** — if on, a job's location must contain "remote" (in
-  addition to, or instead of, the locations list).
+- **Remote jobs** (`remote_only` column) — if on, remote jobs also pass the
+  location filter: a job counts as remote if its location or title contains
+  "remote", or its source is RemoteOK. With no locations listed this means
+  remote jobs only; with locations, those places plus remote jobs anywhere.
 
 No preferences configured yet → nothing is filtered, and no auto-match runs
 either (see below) — configure it once on `/preferences` to turn both on.
@@ -307,10 +315,33 @@ On a job's detail page (`/jobs/[id]`), **Track in applications** creates an
 `applications` row for it — status `matched` if a match score already exists
 for it, otherwise `discovered` — which is what makes it show up on
 `/applications`. Drafting a cover letter also creates this row if one doesn't
-exist yet (with status `drafted`). Running a match again re-scores the same
+exist yet (with status `drafted`); if the row exists with status
+`discovered` or `matched` it moves to `drafted`, while later statuses are
+left as they are. Running a match on a tracked job whose status is
+`discovered` moves it to `matched` and links the new score. The match card
+shows the summary plus the strengths and gaps lists. Running a match again re-scores the same
 job (button reads **Re-run match** once a score exists) — if Gemini fails or
 is rate-limited, the error is shown inline next to the button and the button
 stays there to retry.
+
+## Job list rows
+
+Each row on `/jobs` shows the title, company, location and age: "posted
+… ago" from `postedAt` when the source gives one, otherwise "found … ago"
+from `discoveredAt`.
+
+## Profile upload
+
+CV PDFs up to 4 MB are accepted (`serverActions.bodySizeLimit: "4mb"` in
+`next.config.ts`; larger files get an inline error). Gemini's JSON replies
+for CV parsing and matching go through `safeJsonParse()`: malformed output is
+reported as a normal Gemini failure instead of crashing the action.
+
+## Sign-in
+
+Visiting a page while signed out redirects to `/login?callbackUrl=<path>`;
+after signing in you land on that page (only same-site paths are accepted,
+otherwise `/dashboard`).
 
 ## Automatic cleanup
 

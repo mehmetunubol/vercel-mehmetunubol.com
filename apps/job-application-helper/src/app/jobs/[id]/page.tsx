@@ -7,7 +7,7 @@ import { generateCoverLetter } from "@/lib/cover-letter";
 import { db } from "@/lib/db";
 import { applications, jobs, matches, profiles } from "@/lib/db/schema";
 import { isGeminiQuotaExhaustedForToday } from "@/lib/gemini";
-import { matchJobToProfile } from "@/lib/matching";
+import { matchJobToProfile, matchRationaleSchema } from "@/lib/matching";
 import { profileDataSchema } from "@/lib/profile-schema";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
@@ -18,7 +18,10 @@ function geminiFailureMessage(): string {
     : "Gemini didn't return a result (transient error) — try again in a bit.";
 }
 
-async function runMatch(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+async function runMatch(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
   if (!userId) return { ok: false, message: "Not signed in." };
@@ -38,11 +41,33 @@ async function runMatch(_prevState: ActionResult | null, formData: FormData): Pr
   if (!job || !profile) return { ok: false, message: "Job or profile no longer exists." };
 
   const profileData = profileDataSchema.parse(profile.data);
-  const result = await matchJobToProfile(job.title, job.company, job.rawDescription, profileData, job.location);
+  const result = await matchJobToProfile(
+    job.title,
+    job.company,
+    job.rawDescription,
+    profileData,
+    job.location,
+  );
   if (!result) return { ok: false, message: geminiFailureMessage() };
 
-  await db.insert(matches).values({ jobId, profileId, score: result.score, rationale: result.rationale });
+  const [match] = await db
+    .insert(matches)
+    .values({ jobId, profileId, score: result.score, rationale: result.rationale })
+    .returning({ id: matches.id });
+
+  // A tracked job that hadn't been scored yet moves to "matched".
+  await db
+    .update(applications)
+    .set({ status: "matched", matchId: match!.id, updatedAt: new Date() })
+    .where(
+      and(
+        eq(applications.jobId, jobId),
+        eq(applications.userId, userId),
+        eq(applications.status, "discovered"),
+      ),
+    );
   revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/applications");
   return { ok: true };
 }
 
@@ -69,7 +94,12 @@ async function draftCoverLetter(
   if (!job || !profile) return { ok: false, message: "Job or profile no longer exists." };
 
   const profileData = profileDataSchema.parse(profile.data);
-  const coverLetter = await generateCoverLetter(job.title, job.company, job.rawDescription, profileData);
+  const coverLetter = await generateCoverLetter(
+    job.title,
+    job.company,
+    job.rawDescription,
+    profileData,
+  );
   if (!coverLetter) return { ok: false, message: geminiFailureMessage() };
 
   const [existing] = await db
@@ -79,11 +109,24 @@ async function draftCoverLetter(
     .limit(1);
 
   if (existing) {
-    await db.update(applications).set({ coverLetter, updatedAt: new Date() }).where(eq(applications.id, existing.id));
+    // Early stages move forward to "drafted"; later ones (applied,
+    // interviewing, …) keep their status and just get the new letter.
+    const advance = existing.status === "discovered" || existing.status === "matched";
+    await db
+      .update(applications)
+      .set({
+        coverLetter,
+        updatedAt: new Date(),
+        ...(advance ? { status: "drafted" as const } : {}),
+      })
+      .where(eq(applications.id, existing.id));
   } else {
-    await db.insert(applications).values({ userId, jobId, profileId, coverLetter, status: "drafted" });
+    await db
+      .insert(applications)
+      .values({ userId, jobId, profileId, coverLetter, status: "drafted" });
   }
   revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/applications");
   return { ok: true };
 }
 
@@ -141,7 +184,11 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
 
   const userId = await requireUserId();
   const userProfiles = userId
-    ? await db.select().from(profiles).where(eq(profiles.userId, userId)).orderBy(desc(profiles.createdAt))
+    ? await db
+        .select()
+        .from(profiles)
+        .where(eq(profiles.userId, userId))
+        .orderBy(desc(profiles.createdAt))
     : [];
   const latestProfile = userProfiles[0];
 
@@ -163,6 +210,11 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         .where(and(eq(applications.jobId, id), eq(applications.userId, userId)))
         .limit(1)
     : [];
+
+  const parsedRationale = latestMatch
+    ? matchRationaleSchema.safeParse(latestMatch.rationale)
+    : null;
+  const rationale = parsedRationale?.success ? parsedRationale.data : null;
 
   return (
     <AppShell>
@@ -221,19 +273,46 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             )}
           </div>
         ) : (
-          <p className="text-sm text-muted">No profile yet — visit Profile to fetch or upload one first.</p>
+          <p className="text-sm text-muted">
+            No profile yet — visit Profile to fetch or upload one first.
+          </p>
         )}
 
         {latestMatch ? (
           <Card>
             <CardHeader className="flex-row items-center justify-between space-y-0">
               <CardTitle className="text-base">Match score</CardTitle>
-              <Badge variant={latestMatch.score >= 70 ? "accent" : "default"} className="tabular-nums">
+              <Badge
+                variant={latestMatch.score >= 70 ? "accent" : "default"}
+                className="tabular-nums"
+              >
                 {latestMatch.score}/100
               </Badge>
             </CardHeader>
-            <CardContent className="text-sm text-muted">
-              {(latestMatch.rationale as { summary?: string }).summary}
+            <CardContent className="space-y-4 text-sm">
+              <p className="text-muted">{rationale?.summary}</p>
+              {rationale?.aligned.length ? (
+                <div className="space-y-1">
+                  <h3 className="text-xs font-medium uppercase tracking-wide text-muted">
+                    Strengths
+                  </h3>
+                  <ul className="list-disc space-y-0.5 pl-5">
+                    {rationale.aligned.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {rationale?.gaps.length ? (
+                <div className="space-y-1">
+                  <h3 className="text-xs font-medium uppercase tracking-wide text-muted">Gaps</h3>
+                  <ul className="list-disc space-y-0.5 pl-5">
+                    {rationale.gaps.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         ) : null}
@@ -243,12 +322,16 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             <CardHeader>
               <CardTitle className="text-base">Cover letter draft</CardTitle>
             </CardHeader>
-            <CardContent className="whitespace-pre-wrap text-sm">{application.coverLetter}</CardContent>
+            <CardContent className="whitespace-pre-wrap text-sm">
+              {application.coverLetter}
+            </CardContent>
           </Card>
         ) : null}
 
         <Card>
-          <CardContent className="whitespace-pre-wrap p-6 text-sm text-muted">{job.rawDescription}</CardContent>
+          <CardContent className="whitespace-pre-wrap p-6 text-sm text-muted">
+            {job.rawDescription}
+          </CardContent>
         </Card>
       </div>
     </AppShell>

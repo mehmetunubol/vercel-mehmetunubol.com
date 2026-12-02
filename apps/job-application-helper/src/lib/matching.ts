@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { gemini, withGeminiRetry } from "@/lib/gemini";
+import { gemini, safeJsonParse, withGeminiRetry } from "@/lib/gemini";
 import type { ProfileData } from "@/lib/profile-schema";
 
 export const matchRationaleSchema = z.object({
@@ -10,14 +10,14 @@ export const matchRationaleSchema = z.object({
 
 export type MatchRationale = z.infer<typeof matchRationaleSchema>;
 
-const responseSchema = z.toJSONSchema(
-  z.object({
-    score: z.number().min(0).max(100),
-    aligned: z.array(z.string()),
-    gaps: z.array(z.string()),
-    summary: z.string(),
-  }),
-);
+const matchResultSchema = z.object({
+  score: z.number().min(0).max(100),
+  aligned: z.array(z.string()),
+  gaps: z.array(z.string()),
+  summary: z.string(),
+});
+
+const responseSchema = z.toJSONSchema(matchResultSchema);
 
 export async function matchJobToProfile(
   jobTitle: string,
@@ -69,9 +69,15 @@ ${jobDescription}`,
   );
 
   if (!response?.text) return null;
-  const parsed = JSON.parse(response.text) as { score: number; aligned: string[]; gaps: string[]; summary: string };
-  const rationale = matchRationaleSchema.safeParse(parsed);
-  if (!rationale.success) return null;
+  const parsed = matchResultSchema.safeParse(safeJsonParse(response.text));
+  if (!parsed.success) {
+    console.error(
+      "Gemini match response didn't match the expected shape:",
+      response.text.slice(0, 500),
+    );
+    return null;
+  }
 
-  return { score: parsed.score, rationale: rationale.data };
+  const { score, ...rationale } = parsed.data;
+  return { score: Math.round(score), rationale };
 }
