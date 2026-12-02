@@ -1,9 +1,9 @@
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@repo/ui";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { applications, jobs, linkedinSavedSearches, matches, syncStatus, trackedBoards } from "@/lib/db/schema";
+import { applications, jobs, linkedinSavedSearches, matches, profiles, syncStatus, trackedBoards } from "@/lib/db/schema";
 import { AppShell } from "@/components/app-shell";
 
 function formatSyncTime(date: Date | null): string {
@@ -33,16 +33,27 @@ function syncFreshness(date: Date | null, paused: boolean): { dot: string; text:
 export default async function DashboardPage() {
   const userId = await requireUserId();
 
-  const [jobRows, applicationRows, matchRows, boards, aggregatorSyncs, savedSearches] = userId
+  const countSql = sql<number>`count(*)::int`;
+  const [jobCountRows, applicationRows, matchCountRows, boards, aggregatorSyncs, savedSearches] = userId
     ? await Promise.all([
-        db.select({ id: jobs.id }).from(jobs),
+        db.select({ count: countSql }).from(jobs),
         db.select().from(applications).where(eq(applications.userId, userId)),
-        db.select().from(matches),
+        db
+          .select({ count: countSql })
+          .from(matches)
+          .innerJoin(profiles, eq(matches.profileId, profiles.id))
+          .where(eq(profiles.userId, userId)),
         db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
         db.select().from(syncStatus),
-        db.select().from(linkedinSavedSearches).orderBy(desc(linkedinSavedSearches.createdAt)),
+        db
+          .select()
+          .from(linkedinSavedSearches)
+          .where(eq(linkedinSavedSearches.userId, userId))
+          .orderBy(desc(linkedinSavedSearches.createdAt)),
       ])
     : [[], [], [], [], [], []];
+  const jobCount = jobCountRows[0]?.count ?? 0;
+  const matchCount = matchCountRows[0]?.count ?? 0;
 
   const aggregatorSyncMap = new Map(aggregatorSyncs.map((row) => [row.id, row.lastSyncedAt]));
   const syncTargets = [
@@ -73,9 +84,9 @@ export default async function DashboardPage() {
   ).length;
 
   const stats = [
-    { label: "Tracked jobs", value: jobRows.length },
+    { label: "Tracked jobs", value: jobCount },
     { label: "Active applications", value: activeApplications },
-    { label: "Matches scored", value: matchRows.length },
+    { label: "Matches scored", value: matchCount },
   ];
 
   return (

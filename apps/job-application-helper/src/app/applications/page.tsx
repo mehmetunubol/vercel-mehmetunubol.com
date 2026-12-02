@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -36,7 +36,7 @@ async function updateApplicationStatus(applicationId: string, status: string): P
   await db
     .update(applications)
     .set({ status: status as (typeof STATUSES)[number], updatedAt: new Date() })
-    .where(eq(applications.id, applicationId));
+    .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)));
 
   revalidatePath("/applications");
   return { ok: true };
