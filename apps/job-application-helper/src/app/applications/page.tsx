@@ -27,7 +27,10 @@ const COLUMNS: KanbanColumn[] = STATUSES.map((status) => ({
 
 // Callable directly from the client kanban board (drag-and-drop, or the
 // per-card status dropdown) — not FormData-based like a plain form action.
-async function updateApplicationStatus(applicationId: string, status: string): Promise<{ ok: boolean }> {
+async function updateApplicationStatus(
+  applicationId: string,
+  status: string,
+): Promise<{ ok: boolean }> {
   "use server";
   const userId = await requireUserId();
   if (!userId) return { ok: false };
@@ -58,6 +61,8 @@ export default async function ApplicationsPage() {
     jobId: row.jobId,
     jobTitle: row.job?.title ?? "Untitled job",
     jobCompany: row.job?.company ?? "",
+    hasCoverLetter: Boolean(row.coverLetter),
+    hasNotes: Boolean(row.notes),
   }));
 
   return (
@@ -66,11 +71,16 @@ export default async function ApplicationsPage() {
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Applications</h1>
           <p className="text-sm text-muted">
-            {rows.length} tracked, across every stage. Drag a card between columns, or use the dropdown on a card.
+            {rows.length} tracked, across every stage. Drag a card between columns, or use the
+            dropdown on a card.
           </p>
         </div>
 
-        <KanbanBoard columns={COLUMNS} applications={kanbanApplications} moveAction={updateApplicationStatus} />
+        <KanbanBoard
+          columns={COLUMNS}
+          applications={kanbanApplications}
+          moveAction={updateApplicationStatus}
+        />
       </div>
     </AppShell>
   );

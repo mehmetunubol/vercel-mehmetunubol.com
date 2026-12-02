@@ -328,6 +328,15 @@ job (button reads **Re-run match** once a score exists) — if Gemini fails or
 is rate-limited, the error is shown inline next to the button and the button
 stays there to retry.
 
+## Editing an application
+
+Once a job is tracked, its detail page shows a **Your application** card:
+status dropdown, an editable cover letter (pre-filled with the Gemini draft,
+with a **Copy** button) and free-text **Notes**. **Save** writes all three
+(empty text is stored as null) and shows "Saved."; drafting a new letter
+replaces the cover letter text. Cards on `/applications` show "cover letter"
+/ "notes" when those fields are filled in.
+
 ## Job list rows
 
 Each row on `/jobs` shows the title, company, location and age: "posted
