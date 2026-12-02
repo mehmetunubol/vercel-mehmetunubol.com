@@ -14,9 +14,9 @@ every change. No rationale/history there by design; this file has that.
 - HOW-IT-WORKS.md edits: document current behavior only, no "why we fixed
   X" narrative.
 - Before done: `pnpm typecheck && pnpm lint && pnpm test` must be green.
+  Vitest, no live network in tests, lives in `src/**/__tests__`.
   CI runs the same plus `pnpm build` on PRs touching this app
   (`.github/workflows/job-application-helper.yml`).
-  Vitest, no live network in tests, lives in `src/**/__tests__`.
 - Screenshots (`public/screenshots/*.png`) are used on the public landing
   page — DB has real personal job/application data mixed with test rows;
   never screenshot without seeding disposable demo data first and deleting
