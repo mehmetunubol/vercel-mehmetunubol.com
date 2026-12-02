@@ -108,6 +108,29 @@ describe("pageSearch — incremental sinceMs cutoff (mirrors Arbeitnow's sinceMs
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps cards dated the same day as the last run — LinkedIn dates have no time part", async () => {
+    // Last run at 07:00; a job posted later that day still carries the bare
+    // date (parsed as midnight), which is *before* the exact run timestamp.
+    const page1 = `<ul>${cardHtml("sameDay", "2026-12-02", 1)}${cardHtml("dayBefore", "2026-12-01", 2)}${cardHtml(
+      "old",
+      "2026-11-20",
+      3,
+    )}</ul>`;
+    const fetchMock = vi.fn().mockResolvedValue(new Response(page1, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { pageSearch } = await import("../scraper");
+    const sinceMs = new Date("2026-12-02T07:00:00Z").getTime();
+
+    const yielded: string[] = [];
+    for await (const page of pageSearch({ keywords: "typescript", sort: "newest" }, sinceMs)) {
+      yielded.push(...page.map((card) => card.title));
+    }
+
+    expect(yielded).toEqual(["Job sameDay", "Job dayBefore"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores the cutoff entirely under relevance sort, since posting date isn't monotonic across pages", async () => {
     const page1 = `<ul>${Array.from({ length: 25 }, (_, i) => cardHtml(`r${i}`, "2020-01-01", i + 1)).join("")}</ul>`;
     const page2 = `<ul>${cardHtml("rLast", "2026-07-27", 26)}</ul>`;

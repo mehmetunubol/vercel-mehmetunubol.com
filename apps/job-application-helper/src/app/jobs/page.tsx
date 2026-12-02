@@ -24,52 +24,90 @@ import {
 import { recordSyncStatus, upsertJobs } from "@/lib/jobs";
 import { BlockedError, RateLimitError, runSavedSearch } from "@/lib/linkedin";
 import type { ExperienceLevel, JobType, PostedWithin, Workplace } from "@/lib/linkedin/filters";
-import { preferenceWhereClause } from "@/lib/preferences";
+import { escapeLike, preferenceWhereClause } from "@/lib/preferences";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 import { AppShell } from "@/components/app-shell";
 import { SelectAllCheckbox } from "@/components/select-all-checkbox";
 import { SubmitButton } from "@/components/submit-button";
 
+// Server actions on this page (Sync, Run) inherit the route's time limit.
+export const maxDuration = 300;
+// LinkedIn runs stop at this point and resume on the next run, so the action
+// returns before Vercel kills it.
+const LINKEDIN_RUN_BUDGET_MS = 240_000;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 const inputClass =
   "w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm transition-colors focus:border-accent focus:outline-none";
 
-async function addBoard(formData: FormData) {
-  "use server";
-  const userId = await requireUserId();
-  if (!userId) return;
-
-  const source = formData.get("source");
-  const boardToken = formData.get("boardToken");
-  const companyName = formData.get("companyName");
-  if (source !== "greenhouse" && source !== "lever") return;
-  if (typeof boardToken !== "string" || typeof companyName !== "string") return;
-  if (!boardToken || !companyName) return;
-
-  await db.insert(trackedBoards).values({ source, boardToken, companyName });
-  revalidatePath("/jobs");
+function fetchBoardJobs(source: "greenhouse" | "lever", boardToken: string, companyName: string) {
+  return source === "greenhouse" ? fetchGreenhouseJobs(boardToken, companyName) : fetchLeverJobs(boardToken, companyName);
 }
 
-async function syncBoard(formData: FormData) {
+async function addBoard(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
-  if (!userId) return;
+  if (!userId) return { ok: false, message: "Not signed in." };
 
-  const boardId = formData.get("boardId");
-  if (typeof boardId !== "string") return;
+  const source = formData.get("source");
+  const boardToken = String(formData.get("boardToken") ?? "").trim();
+  const companyName = String(formData.get("companyName") ?? "").trim();
+  if (source !== "greenhouse" && source !== "lever") return { ok: false, message: "Pick Greenhouse or Lever." };
+  if (!boardToken || !companyName) return { ok: false, message: "Board token and company name are required." };
 
-  const [board] = await db.select().from(trackedBoards).where(eq(trackedBoards.id, boardId)).limit(1);
-  if (!board) return;
+  const [existing] = await db
+    .select({ id: trackedBoards.id })
+    .from(trackedBoards)
+    .where(and(eq(trackedBoards.source, source), eq(trackedBoards.boardToken, boardToken)))
+    .limit(1);
+  if (existing) return { ok: false, message: "That board is already tracked." };
 
-  const normalized =
-    board.source === "greenhouse"
-      ? await fetchGreenhouseJobs(board.boardToken, board.companyName)
-      : await fetchLeverJobs(board.boardToken, board.companyName);
+  // Fetch once up front: a typo'd token fails here instead of being saved
+  // and failing silently on every later sync.
+  let normalized;
+  try {
+    normalized = await fetchBoardJobs(source, boardToken, companyName);
+  } catch (error) {
+    return { ok: false, message: `Couldn't load that board — check the token. (${errorMessage(error)})` };
+  }
 
-  await upsertJobs(normalized, board.id);
-  await db.update(trackedBoards).set({ lastFetchedAt: new Date() }).where(eq(trackedBoards.id, board.id));
-  await autoMatchNewJobsForUser(userId);
+  const [board] = await db
+    .insert(trackedBoards)
+    .values({ source, boardToken, companyName, lastFetchedAt: new Date() })
+    .returning({ id: trackedBoards.id });
+  await upsertJobs(normalized, board!.id);
   revalidatePath("/jobs");
   revalidatePath("/dashboard");
+  return { ok: true };
+}
+
+async function syncBoard(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
+  "use server";
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+
+  const boardId = formData.get("boardId");
+  if (typeof boardId !== "string") return { ok: false, message: "Missing board id." };
+
+  const [board] = await db.select().from(trackedBoards).where(eq(trackedBoards.id, boardId)).limit(1);
+  if (!board) return { ok: false, message: "Board not found." };
+  if (board.source !== "greenhouse" && board.source !== "lever") return { ok: false, message: "Unsupported board." };
+
+  try {
+    const normalized = await fetchBoardJobs(board.source, board.boardToken, board.companyName);
+    await upsertJobs(normalized, board.id);
+    await db.update(trackedBoards).set({ lastFetchedAt: new Date() }).where(eq(trackedBoards.id, board.id));
+    await autoMatchNewJobsForUser(userId);
+  } catch (error) {
+    console.error(`Board sync failed for ${board.companyName}:`, error);
+    return { ok: false, message: `Sync failed: ${errorMessage(error)}` };
+  }
+  revalidatePath("/jobs");
+  revalidatePath("/dashboard");
+  return { ok: true };
 }
 
 async function setBoardActive(formData: FormData) {
@@ -146,39 +184,44 @@ async function toggleSavedSearchAutoSync(formData: FormData) {
   revalidatePath("/jobs");
 }
 
-async function syncAggregator(formData: FormData) {
+async function syncAggregator(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
-  if (!userId) return;
+  if (!userId) return { ok: false, message: "Not signed in." };
 
   const source = formData.get("source");
-  if (source !== "remoteok" && source !== "arbeitnow") return;
+  if (source !== "remoteok" && source !== "arbeitnow") return { ok: false, message: "Unknown aggregator." };
 
-  let normalized;
-  if (source === "remoteok") {
-    normalized = await fetchRemoteOkJobs();
-  } else {
-    const [status] = await db.select().from(syncStatus).where(eq(syncStatus.id, "aggregator:arbeitnow")).limit(1);
-    normalized = await fetchArbeitnowJobs(status?.lastSyncedAt.getTime());
+  try {
+    let normalized;
+    if (source === "remoteok") {
+      normalized = await fetchRemoteOkJobs();
+    } else {
+      const [status] = await db.select().from(syncStatus).where(eq(syncStatus.id, "aggregator:arbeitnow")).limit(1);
+      normalized = await fetchArbeitnowJobs(status?.lastSyncedAt.getTime());
+    }
+    await upsertJobs(normalized);
+    await recordSyncStatus(`aggregator:${source}`);
+    await autoMatchNewJobsForUser(userId);
+  } catch (error) {
+    console.error(`Aggregator sync failed for ${source}:`, error);
+    return { ok: false, message: `Sync failed: ${errorMessage(error)}` };
   }
-  await upsertJobs(normalized);
-  await recordSyncStatus(`aggregator:${source}`);
-  await autoMatchNewJobsForUser(userId);
   revalidatePath("/jobs");
   revalidatePath("/dashboard");
+  return { ok: true };
 }
 
-async function pasteJob(formData: FormData) {
+async function pasteJob(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
-  if (!userId) return;
+  if (!userId) return { ok: false, message: "Not signed in." };
 
-  const title = formData.get("title");
-  const company = formData.get("company");
-  const rawText = formData.get("rawText");
+  const title = String(formData.get("title") ?? "").trim();
+  const company = String(formData.get("company") ?? "").trim();
+  const rawText = String(formData.get("rawText") ?? "").trim();
   const url = formData.get("url");
-  if (typeof title !== "string" || typeof company !== "string" || typeof rawText !== "string") return;
-  if (!title || !company || !rawText) return;
+  if (!title || !company || !rawText) return { ok: false, message: "Title, company and description are required." };
 
   await upsertJobs([
     {
@@ -192,6 +235,7 @@ async function pasteJob(formData: FormData) {
   ]);
   await autoMatchNewJobsForUser(userId);
   revalidatePath("/jobs");
+  return { ok: true };
 }
 
 const JOB_TYPE_OPTIONS: JobType[] = ["full-time", "part-time", "contract", "temporary", "volunteer", "internship", "other"];
@@ -240,17 +284,27 @@ async function runSavedSearchAction(_prevState: ActionResult | null, formData: F
   if (!savedSearch) return { ok: false, message: "Saved search not found." };
 
   try {
-    const normalized = await runSavedSearch(savedSearch);
-    await upsertJobs(normalized);
-    await db
-      .update(linkedinSavedSearches)
-      .set({ lastRunAt: new Date() })
-      .where(eq(linkedinSavedSearches.id, searchId));
+    const run = await runSavedSearch(savedSearch, Date.now() + LINKEDIN_RUN_BUDGET_MS);
+    await upsertJobs(run.jobs);
+    // Only advance the incremental cutoff once the whole window was walked;
+    // a cut-short run resumes from the same window next time.
+    if (run.complete) {
+      await db
+        .update(linkedinSavedSearches)
+        .set({ lastRunAt: new Date() })
+        .where(eq(linkedinSavedSearches.id, searchId));
+    }
     await autoMatchNewJobsForUser(userId);
     revalidatePath("/jobs");
     revalidatePath("/dashboard");
 
-    if (normalized.length === 0) {
+    if (!run.complete) {
+      return {
+        ok: false,
+        message: `Saved ${run.jobs.length} new postings, then stopped to stay inside the time limit — hit Run again to continue.`,
+      };
+    }
+    if (run.jobs.length === 0) {
       return {
         ok: false,
         message: "Ran with no errors but found 0 new postings — either genuinely none matched, or all were already tracked.",
@@ -258,9 +312,6 @@ async function runSavedSearchAction(_prevState: ActionResult | null, formData: F
     }
     return { ok: true };
   } catch (error) {
-    // Previously unhandled: this threw straight out of the server action
-    // with no message shown, so a rate-limit/block just looked like "Run"
-    // silently did nothing and the dashboard's job count never moved.
     if (error instanceof RateLimitError) {
       return { ok: false, message: "LinkedIn rate-limited this request (HTTP 429) — wait a while before running again." };
     }
@@ -351,7 +402,13 @@ export default async function JobsPage({
   // of recent rows would silently miss matches outside that page.
   const prefsClause = prefs ? preferenceWhereClause(prefs) : undefined;
   const extraClauses = [
-    q ? or(ilike(jobs.title, `%${q}%`), ilike(jobs.company, `%${q}%`), ilike(jobs.rawDescription, `%${q}%`)) : undefined,
+    q
+      ? or(
+          ilike(jobs.title, `%${escapeLike(q)}%`),
+          ilike(jobs.company, `%${escapeLike(q)}%`),
+          ilike(jobs.rawDescription, `%${escapeLike(q)}%`),
+        )
+      : undefined,
     sourceFilter ? eq(jobs.source, sourceFilter) : undefined,
   ].filter((clause): clause is NonNullable<typeof clause> => clause !== undefined);
   const whereClause =
@@ -475,17 +532,20 @@ export default async function JobsPage({
               <CardTitle className="text-base">Track a Greenhouse or Lever board</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <form action={addBoard} className="flex flex-wrap gap-2">
+              <ActionForm
+                action={addBoard}
+                submitLabel="Track"
+                pendingText="Checking board…"
+                size="sm"
+                className="flex flex-wrap gap-2"
+              >
                 <select name="source" className={`${inputClass} w-auto`}>
                   <option value="greenhouse">Greenhouse</option>
                   <option value="lever">Lever</option>
                 </select>
                 <input name="boardToken" placeholder="board token / site slug" required className={`${inputClass} flex-1`} />
                 <input name="companyName" placeholder="Company name" required className={`${inputClass} flex-1`} />
-                <SubmitButton size="sm" pendingText="Tracking…">
-                  Track
-                </SubmitButton>
-              </form>
+              </ActionForm>
 
               {boards.length > 0 ? (
                 <ul className="space-y-2">
@@ -511,12 +571,14 @@ export default async function JobsPage({
                       </span>
                       <div className="flex shrink-0 items-center gap-2">
                         {board.active ? (
-                          <form action={syncBoard}>
-                            <input type="hidden" name="boardId" value={board.id} />
-                            <SubmitButton size="sm" variant="outline" pendingText="Syncing…">
-                              Sync
-                            </SubmitButton>
-                          </form>
+                          <ActionForm
+                            action={syncBoard}
+                            hiddenFields={{ boardId: board.id }}
+                            submitLabel="Sync"
+                            pendingText="Syncing…"
+                            variant="outline"
+                            size="sm"
+                          />
                         ) : null}
                         {board.active ? (
                           <form action={toggleBoardAutoSync}>
@@ -571,12 +633,14 @@ export default async function JobsPage({
                       </Badge>
                     ) : null}
                   </span>
-                  <form action={syncAggregator}>
-                    <input type="hidden" name="source" value={id} />
-                    <SubmitButton size="sm" variant="outline" pendingText="Syncing…">
-                      Sync
-                    </SubmitButton>
-                  </form>
+                  <ActionForm
+                    action={syncAggregator}
+                    hiddenFields={{ source: id }}
+                    submitLabel="Sync"
+                    pendingText="Syncing…"
+                    variant="outline"
+                    size="sm"
+                  />
                   <form action={toggleAggregatorAutoSync}>
                     <input type="hidden" name="id" value={id} />
                     <input type="hidden" name="autoSyncEnabled" value={isAggregatorAutoSyncOn(id) ? "false" : "true"} />
@@ -695,7 +759,7 @@ export default async function JobsPage({
             <CardTitle className="text-base">Paste a job</CardTitle>
           </CardHeader>
           <CardContent>
-            <form action={pasteJob} className="space-y-2">
+            <ActionForm action={pasteJob} submitLabel="Add job" pendingText="Adding…" size="sm" className="space-y-2">
               <input name="title" placeholder="Title" required className={inputClass} />
               <input name="company" placeholder="Company" required className={inputClass} />
               <input name="url" placeholder="URL (optional)" className={inputClass} />
@@ -706,10 +770,7 @@ export default async function JobsPage({
                 rows={4}
                 className={inputClass}
               />
-              <SubmitButton size="sm" pendingText="Adding…">
-                Add job
-              </SubmitButton>
-            </form>
+            </ActionForm>
           </CardContent>
         </Card>
           </div>

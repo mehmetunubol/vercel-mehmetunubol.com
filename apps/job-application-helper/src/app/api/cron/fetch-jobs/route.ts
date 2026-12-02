@@ -15,70 +15,95 @@ import {
 import { recordSyncStatus, upsertJobs } from "@/lib/jobs";
 import { runSavedSearch } from "@/lib/linkedin";
 
+// Vercel's ceiling for this plan. LinkedIn runs are paced at 2-5s per
+// request, so they get until LINKEDIN_DEADLINE_OFFSET_MS into the run and stop early
+// (resuming next run) instead of the function being killed mid-way.
+export const maxDuration = 300;
+const LINKEDIN_DEADLINE_OFFSET_MS = 240_000;
+
 async function isAggregatorAutoSyncEnabled(id: string): Promise<boolean> {
   const [setting] = await db.select().from(aggregatorSettings).where(eq(aggregatorSettings.id, id)).limit(1);
   return setting?.autoSyncEnabled ?? true; // no row yet = default on
+}
+
+type StepResult = number | { error: string } | { processed: number; incomplete: true };
+
+/** Runs one sync target, turning a throw into an error entry so the rest of the run continues. */
+async function step(label: string, fn: () => Promise<StepResult>): Promise<StepResult> {
+  try {
+    return await fn();
+  } catch (error) {
+    console.error(`Cron step "${label}" failed:`, error);
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 // Vercel Cron calls this with `Authorization: Bearer $CRON_SECRET` — see
 // vercel.json. Excluded from the auth proxy matcher (see src/proxy.ts).
 export async function GET(request: Request) {
   const authHeader = request.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const results: Record<string, number> = {};
+  const startedAt = Date.now();
+  const results: Record<string, StepResult> = {};
 
   const boards = await db
     .select()
     .from(trackedBoards)
     .where(and(eq(trackedBoards.active, true), eq(trackedBoards.autoSyncEnabled, true)));
   for (const board of boards) {
-    const normalized =
-      board.source === "greenhouse"
-        ? await fetchGreenhouseJobs(board.boardToken, board.companyName)
-        : await fetchLeverJobs(board.boardToken, board.companyName);
-
-    const { processed } = await upsertJobs(normalized, board.id);
-    results[`board:${board.companyName}`] = processed;
-    await db.update(trackedBoards).set({ lastFetchedAt: new Date() }).where(eq(trackedBoards.id, board.id));
+    results[`board:${board.companyName}`] = await step(board.companyName, async () => {
+      const normalized =
+        board.source === "greenhouse"
+          ? await fetchGreenhouseJobs(board.boardToken, board.companyName)
+          : await fetchLeverJobs(board.boardToken, board.companyName);
+      const { processed } = await upsertJobs(normalized, board.id);
+      await db.update(trackedBoards).set({ lastFetchedAt: new Date() }).where(eq(trackedBoards.id, board.id));
+      return processed;
+    });
   }
 
   if (await isAggregatorAutoSyncEnabled("remoteok")) {
-    const remoteOk = await upsertJobs(await fetchRemoteOkJobs());
-    results.remoteok = remoteOk.processed;
-    await recordSyncStatus("aggregator:remoteok");
+    results.remoteok = await step("remoteok", async () => {
+      const { processed } = await upsertJobs(await fetchRemoteOkJobs());
+      await recordSyncStatus("aggregator:remoteok");
+      return processed;
+    });
   }
 
   if (await isAggregatorAutoSyncEnabled("arbeitnow")) {
-    const [arbeitnowStatus] = await db
-      .select()
-      .from(syncStatus)
-      .where(eq(syncStatus.id, "aggregator:arbeitnow"))
-      .limit(1);
-    const arbeitnow = await upsertJobs(await fetchArbeitnowJobs(arbeitnowStatus?.lastSyncedAt.getTime()));
-    results.arbeitnow = arbeitnow.processed;
-    await recordSyncStatus("aggregator:arbeitnow");
+    results.arbeitnow = await step("arbeitnow", async () => {
+      const [status] = await db.select().from(syncStatus).where(eq(syncStatus.id, "aggregator:arbeitnow")).limit(1);
+      const { processed } = await upsertJobs(await fetchArbeitnowJobs(status?.lastSyncedAt.getTime()));
+      await recordSyncStatus("aggregator:arbeitnow");
+      return processed;
+    });
   }
 
+  const linkedinDeadline = startedAt + LINKEDIN_DEADLINE_OFFSET_MS;
   const savedSearches = await db
     .select()
     .from(linkedinSavedSearches)
     .where(eq(linkedinSavedSearches.active, true));
   for (const savedSearch of savedSearches) {
-    try {
-      const normalized = await runSavedSearch(savedSearch);
-      const { processed } = await upsertJobs(normalized);
-      results[`linkedin:${savedSearch.name}`] = processed;
-    } catch (error) {
-      results[`linkedin:${savedSearch.name}`] = -1;
-      console.error(`LinkedIn saved search "${savedSearch.name}" failed:`, error);
+    if (Date.now() >= linkedinDeadline) {
+      results[`linkedin:${savedSearch.name}`] = { error: "skipped — out of time this run" };
+      continue;
     }
-    await db
-      .update(linkedinSavedSearches)
-      .set({ lastRunAt: new Date() })
-      .where(eq(linkedinSavedSearches.id, savedSearch.id));
+    results[`linkedin:${savedSearch.name}`] = await step(savedSearch.name, async () => {
+      const run = await runSavedSearch(savedSearch, linkedinDeadline);
+      const { processed } = await upsertJobs(run.jobs);
+      // Only advance the cutoff once the whole window was walked; a failed
+      // or cut-short run retries the same window next time.
+      if (!run.complete) return { processed, incomplete: true };
+      await db
+        .update(linkedinSavedSearches)
+        .set({ lastRunAt: new Date() })
+        .where(eq(linkedinSavedSearches.id, savedSearch.id));
+      return processed;
+    });
   }
 
   const usersWithPrefs = await db.select({ userId: searchPreferences.userId }).from(searchPreferences);
