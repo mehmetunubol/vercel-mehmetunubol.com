@@ -18,25 +18,34 @@ const features = [
   {
     title: "Scored against your CV",
     description:
-      "Upload a CV or pull your profile from mehmetunubol.com. Gemini scores each filtered posting and explains the fit.",
+      "Upload a CV or pull your profile from mehmetunubol.com. One click has Gemini score a posting and explain the fit.",
   },
   {
     title: "Cover letters, drafted",
-    description: "One click drafts a cover letter from the job and your profile — you still review and send it.",
+    description:
+      "One click drafts a cover letter from the job and your profile — you still review and send it.",
   },
   {
     title: "You still click submit",
-    description: "No auto-apply, no bot traffic on job boards. This tool prepares everything; a human applies.",
+    description:
+      "No auto-apply, no bot traffic on job boards. This tool prepares everything; a human applies.",
   },
   {
     title: "Track every stage",
-    description: "A kanban board across discovered, matched, drafted, applied, interviewing, rejected, and offer.",
+    description:
+      "A kanban board across discovered, matched, drafted, applied, interviewing, rejected, and offer.",
   },
 ];
 
 const screenshots = [
-  { src: "/screenshots/dashboard.png", alt: "Dashboard with tracked job, application, and match counts" },
-  { src: "/screenshots/jobs.png", alt: "Jobs page with recommended matches and preference-filtered list" },
+  {
+    src: "/screenshots/dashboard.png",
+    alt: "Dashboard with tracked job, application, and match counts",
+  },
+  {
+    src: "/screenshots/jobs.png",
+    alt: "Jobs page with recommended matches and preference-filtered list",
+  },
   { src: "/screenshots/applications.png", alt: "Applications kanban board across every status" },
 ];
 
@@ -67,7 +76,9 @@ export default async function HomePage() {
       }
       footer={
         <Footer>
-          <span>A personal tool, not a public product — source lives in the mehmetunubol.com monorepo.</span>
+          <span>
+            A personal tool, not a public product — source lives in the mehmetunubol.com monorepo.
+          </span>
         </Footer>
       }
     >
@@ -79,9 +90,8 @@ export default async function HomePage() {
           </h1>
           <p className="max-w-xl text-base text-muted">
             Job boards move fast and reward volume over fit. This tool pulls postings from the
-            sources I actually track, narrows them to a configured list, and scores whatever is left
-            against my CV with Gemini — so the only postings I see are ones worth a real
-            application.
+            sources I actually track, narrows them to a configured list, and scores the ones I pick
+            against my CV with Gemini — so I only spend a real application where it fits.
           </p>
           <div className="flex gap-3 pt-1">
             <Link href="/login">

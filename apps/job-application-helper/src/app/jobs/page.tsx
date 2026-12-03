@@ -43,22 +43,40 @@ export default async function JobsPage({
     ? (source as (typeof SOURCE_OPTIONS)[number])
     : undefined;
 
-  const boards = await db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt));
-  const savedSearches = userId
-    ? await db
-        .select()
-        .from(linkedinSavedSearches)
-        .where(eq(linkedinSavedSearches.userId, userId))
-        .orderBy(desc(linkedinSavedSearches.createdAt))
-    : [];
-  const aggregatorSettingsRows = await db.select().from(aggregatorSettings);
+  // Independent reads run concurrently — each is a separate HTTP round trip on neon-http.
+  const [
+    boards,
+    savedSearches,
+    aggregatorSettingsRows,
+    [prefs],
+    [latestProfile],
+    recentlyDiscarded,
+  ] = await Promise.all([
+    db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
+    userId
+      ? db
+          .select()
+          .from(linkedinSavedSearches)
+          .where(eq(linkedinSavedSearches.userId, userId))
+          .orderBy(desc(linkedinSavedSearches.createdAt))
+      : Promise.resolve([]),
+    db.select().from(aggregatorSettings),
+    userId
+      ? db.select().from(searchPreferences).where(eq(searchPreferences.userId, userId)).limit(1)
+      : Promise.resolve([]),
+    userId
+      ? db
+          .select()
+          .from(profiles)
+          .where(eq(profiles.userId, userId))
+          .orderBy(desc(profiles.createdAt))
+          .limit(1)
+      : Promise.resolve([]),
+    listRecentlyDiscarded(),
+  ]);
   const aggregatorAutoSync = new Map(
     aggregatorSettingsRows.map((row) => [row.id, row.autoSyncEnabled]),
   );
-
-  const [prefs] = userId
-    ? await db.select().from(searchPreferences).where(eq(searchPreferences.userId, userId)).limit(1)
-    : [];
 
   // Filter in SQL before LIMIT — filtering in JS after truncating to a page
   // of recent rows would silently miss matches outside that page.
@@ -79,12 +97,6 @@ export default async function JobsPage({
       : extraClauses.length > 0
         ? and(...extraClauses)
         : prefsClause;
-  const countRows = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(jobs)
-    .where(whereClause);
-  const filteredCount = countRows[0]?.count ?? 0;
-  const totalPages = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
   // Any job with an applications row (any status, including "discovered" —
   // matches the "Tracked — {status}" badge already shown on the job detail
   // page) sorts to the end of the list (in SQL, so it holds across pages)
@@ -112,37 +124,38 @@ export default async function JobsPage({
         ORDER BY ${matches.createdAt} DESC LIMIT 1
       )`
     : sql<number | null>`NULL`;
-  const filteredJobs = await db
-    .select({ ...getTableColumns(jobs), applicationStatus: applicationStatusSql, score: scoreSql })
-    .from(jobs)
-    .where(whereClause)
-    .orderBy(progressedRank, desc(jobs.discoveredAt))
-    .limit(PAGE_SIZE)
-    .offset((page - 1) * PAGE_SIZE);
-
-  const [latestProfile] = userId
-    ? await db
-        .select()
-        .from(profiles)
-        .where(eq(profiles.userId, userId))
-        .orderBy(desc(profiles.createdAt))
-        .limit(1)
-    : [];
-  const recentlyDiscarded = await listRecentlyDiscarded();
-
-  // Latest score per job (a re-run match adds a new row), best first.
-  const latestScores = latestProfile
-    ? await db
-        .selectDistinctOn([matches.jobId], {
-          job: jobs,
-          score: matches.score,
-          applicationStatus: applicationStatusSql,
-        })
-        .from(matches)
-        .innerJoin(jobs, eq(matches.jobId, jobs.id))
-        .where(eq(matches.profileId, latestProfile.id))
-        .orderBy(matches.jobId, desc(matches.createdAt))
-    : [];
+  const [countRows, filteredJobs, latestScores] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(jobs)
+      .where(whereClause),
+    db
+      .select({
+        ...getTableColumns(jobs),
+        applicationStatus: applicationStatusSql,
+        score: scoreSql,
+      })
+      .from(jobs)
+      .where(whereClause)
+      .orderBy(progressedRank, desc(jobs.discoveredAt))
+      .limit(PAGE_SIZE)
+      .offset((page - 1) * PAGE_SIZE),
+    // Latest score per job (a re-run match adds a new row), best first.
+    latestProfile
+      ? db
+          .selectDistinctOn([matches.jobId], {
+            job: jobs,
+            score: matches.score,
+            applicationStatus: applicationStatusSql,
+          })
+          .from(matches)
+          .innerJoin(jobs, eq(matches.jobId, jobs.id))
+          .where(eq(matches.profileId, latestProfile.id))
+          .orderBy(matches.jobId, desc(matches.createdAt))
+      : Promise.resolve([]),
+  ]);
+  const filteredCount = countRows[0]?.count ?? 0;
+  const totalPages = Math.max(1, Math.ceil(filteredCount / PAGE_SIZE));
   const recommended = latestScores.sort((a, b) => b.score - a.score).slice(0, 10);
 
   const pageHref = (targetPage: number) => {
