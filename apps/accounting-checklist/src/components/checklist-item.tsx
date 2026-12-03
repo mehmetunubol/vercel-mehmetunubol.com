@@ -203,7 +203,8 @@ export function ChecklistItem({
   month: string;
   onToggle: (index: number, done: boolean) => void;
   onFieldChange: (key: string, value: string) => void;
-  onUpload: (index: number, file: File) => void;
+  // Resolves to an error message to show, or null on success.
+  onUpload: (index: number, file: File) => Promise<string | null>;
   onAddEntry: (key: RepeatableKey) => void;
   onEntryChange: (key: RepeatableKey, id: string, patch: Partial<CustomExpense>) => void;
   onRemoveEntry: (key: RepeatableKey, id: string) => void;
@@ -212,6 +213,7 @@ export function ChecklistItem({
   reportLinking?: ReportLinking;
 }) {
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const done = monthState.items[def.index] ?? false;
@@ -244,8 +246,11 @@ export function ChecklistItem({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setUploadError(null);
     try {
-      await onUpload(def.index, file);
+      setUploadError(await onUpload(def.index, file));
+    } catch {
+      setUploadError(`Couldn't upload "${file.name}". Try again.`);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -427,6 +432,11 @@ export function ChecklistItem({
                 </button>
                 <input ref={fileInputRef} type="file" onChange={handleFileSelect} className="hidden" />
               </div>
+              {uploadError ? (
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  {uploadError}
+                </p>
+              ) : null}
               {filesForItem.length > 0 ? (
                 <ul className="space-y-2 pt-1">
                   {filesForItem.map((f) => (

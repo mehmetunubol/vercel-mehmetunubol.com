@@ -8,6 +8,7 @@ function formatNumber(value: string | number | undefined): string {
 }
 
 export function PaymentsTotals({
+  incomingError,
   incomingEuro,
   incomingRate,
   brainrocketTry,
@@ -18,6 +19,7 @@ export function PaymentsTotals({
   outgoingTotal,
   netAmount,
 }: {
+  incomingError?: boolean;
   incomingEuro: string | number | undefined;
   incomingRate: string | number | undefined;
   brainrocketTry: number | undefined;
@@ -42,6 +44,11 @@ export function PaymentsTotals({
       <CardContent className="grid gap-4 sm:grid-cols-3">
         <div className="space-y-1 rounded-lg border border-border p-4">
           <div className="text-xs font-medium text-muted">Incoming (reference)</div>
+          {incomingError ? (
+            <div role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+              Couldn&apos;t load income from the Invoices tab — net below may be wrong. Reload to try again.
+            </div>
+          ) : null}
           <div className="text-lg font-semibold tabular-nums">₺{formatNumber(incomingTotalTry)}</div>
           <div className="text-sm tabular-nums text-muted">
             Brainrocket ₺{formatNumber(brainrocketTry)} (€{formatNumber(incomingEuro)} @ {formatNumber(incomingRate)})

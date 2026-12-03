@@ -22,7 +22,8 @@ import {
   type MonthState,
   type RepeatableKey,
 } from "@/lib/checklist";
-import { createWriteQueue, enqueueWrite, flushWrites } from "@/lib/write-queue";
+import { createWriteQueue, enqueueWrite, flushWrites, retryUnsaved, type WriteResult } from "@/lib/write-queue";
+import { MAX_UPLOAD_BYTES, describeHttpError, uploadTooLargeMessage } from "@/lib/http-errors";
 import { planReportEmail } from "@/lib/report-email";
 import { ChecklistStateStore } from "@/lib/state-store";
 import {
@@ -70,9 +71,37 @@ export function ChecklistApp() {
   // an Invoices file into Report), so "In Report" badges update.
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
+  const [invoicesError, setInvoicesError] = useState(false);
+  // Failed background saves, per queue — drives the "not saved" banner.
+  const [saveFailure, setSaveFailure] = useState<{ state?: WriteResult; defaults?: WriteResult }>({});
+  const [retryingSave, setRetryingSave] = useState(false);
   // Debounced, ordered writes — see lib/write-queue.ts.
-  const defaultsWrites = useRef(createWriteQueue<ChecklistDefaults>());
-  const stateWrites = useRef(createWriteQueue<ChecklistState>());
+  const defaultsWrites = useRef(
+    createWriteQueue<ChecklistDefaults>((r) => setSaveFailure((prev) => ({ ...prev, defaults: r.unsavedCount > 0 ? r : undefined }))),
+  );
+  const stateWrites = useRef(
+    createWriteQueue<ChecklistState>((r) => setSaveFailure((prev) => ({ ...prev, state: r.unsavedCount > 0 ? r : undefined }))),
+  );
+  const unsavedFailure = saveFailure.state ?? saveFailure.defaults;
+
+  // Closing the tab with edits still queued or unsaved would lose them.
+  useEffect(() => {
+    function warnIfUnsaved(e: BeforeUnloadEvent) {
+      const queues = [stateWrites.current, defaultsWrites.current];
+      if (queues.some((q) => q.pending || q.inFlight || q.unsaved.size > 0)) e.preventDefault();
+    }
+    window.addEventListener("beforeunload", warnIfUnsaved);
+    return () => window.removeEventListener("beforeunload", warnIfUnsaved);
+  }, []);
+
+  async function handleRetrySave() {
+    setRetryingSave(true);
+    try {
+      await Promise.all([retryUnsaved(stateWrites.current), retryUnsaved(defaultsWrites.current)]);
+    } finally {
+      setRetryingSave(false);
+    }
+  }
   // Which checklist is on screen, readable from async handlers that
   // started before a tab switch.
   const activeChecklist = useRef(checklist);
@@ -113,9 +142,15 @@ export function ChecklistApp() {
   useEffect(() => {
     if (checklist !== "payments") return;
     fetch(`/api/state?checklist=invoices`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then(setInvoicesState)
-      .catch(() => setInvoicesState(null));
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((raw) => {
+        setInvoicesState(parseChecklistState(raw));
+        setInvoicesError(false);
+      })
+      .catch(() => {
+        setInvoicesState(null);
+        setInvoicesError(true);
+      });
   }, [checklist, month]);
 
   // Loads another checklist's state into the store if it isn't there yet
@@ -240,7 +275,11 @@ export function ChecklistApp() {
     }));
   }
 
-  async function handleUpload(index: number, file: File) {
+  // Resolves to an error message for the item to show, or null on success.
+  async function handleUpload(index: number, file: File): Promise<string | null> {
+    // Vercel rejects bodies over 4.5 MB with 413 before our route runs —
+    // catch it here with a clear message instead of a failed request.
+    if (file.size > MAX_UPLOAD_BYTES) return uploadTooLargeMessage(file.name, file.size);
     const target = { checklist, month };
     const def = items.find((d) => d.index === index);
     const label = def?.fileLabel ?? def?.title ?? "Attachment";
@@ -254,20 +293,29 @@ export function ChecklistApp() {
     formData.append("month", month);
     formData.append("checklist", checklist);
 
-    const response = await fetch("/api/upload", { method: "POST", body: formData });
-    if (!response.ok) return;
-    const uploaded = (await response.json()) as { id: string; webViewLink: string };
+    const response = await fetch("/api/upload", { method: "POST", body: formData }).catch(() => null);
+    if (!response?.ok) {
+      // Over the limit: say by how much. A 413 for a file under it means
+      // the request with its form overhead still tipped over the edge.
+      return response?.status === 413 && file.size > MAX_UPLOAD_BYTES
+        ? uploadTooLargeMessage(file.name, file.size)
+        : describeHttpError(`upload "${file.name}"`, response?.status);
+    }
+    const uploaded = (await response.json().catch(() => null)) as { id?: string; webViewLink?: string } | null;
+    if (!uploaded?.id || !uploaded.webViewLink) return describeHttpError(`upload "${file.name}"`, 500);
+    const { id, webViewLink } = uploaded;
 
     updateMonthState(
       (prev) => ({
         ...prev,
         files: [
           ...prev.files,
-          { itemIndex: index, driveFileId: uploaded.id, name: uploadName, webViewLink: uploaded.webViewLink },
+          { itemIndex: index, driveFileId: id, name: uploadName, webViewLink },
         ],
       }),
       target,
     );
+    return null;
   }
 
   function handleAddEntry(key: RepeatableKey) {
@@ -369,14 +417,39 @@ export function ChecklistApp() {
 
   async function handleGenerateSummary() {
     const target = { checklist, month };
+    setFileNotice(null);
+    // Opened during the click (a later window.open would be popup-blocked),
+    // then pointed at the doc — or closed if anything fails.
+    const summaryWindow = window.open("", "_blank");
+    if (summaryWindow) {
+      summaryWindow.opener = null;
+      summaryWindow.document.write("<p style='font-family:sans-serif'>Generating summary…</p>");
+    }
+    const fail = (text: string) => {
+      summaryWindow?.close();
+      setFileNotice(text);
+    };
     setGeneratingSummary(true);
     try {
+      // The server builds the doc from Drive — save pending edits first so
+      // the summary includes them.
+      const [stateSaved, defaultsSaved] = await Promise.all([
+        flushWrites(stateWrites.current),
+        flushWrites(defaultsWrites.current),
+      ]);
+      if (!stateSaved || !defaultsSaved) {
+        fail("Couldn't save your latest changes, so the summary wasn't generated. Try again.");
+        return;
+      }
       const response = await fetch("/api/summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month, checklist }),
-      });
-      if (!response.ok) return;
+      }).catch(() => null);
+      if (!response?.ok) {
+        fail(describeHttpError("generate the summary", response?.status));
+        return;
+      }
       const doc = (await response.json()) as { id: string; webViewLink: string };
       updateMonthState(
         (prev) => ({
@@ -385,7 +458,9 @@ export function ChecklistApp() {
         }),
         target,
       );
-      window.open(doc.webViewLink, "_blank");
+      if (summaryWindow) summaryWindow.location.href = doc.webViewLink;
+    } catch {
+      fail(describeHttpError("generate the summary", 500));
     } finally {
       setGeneratingSummary(false);
     }
@@ -592,6 +667,24 @@ export function ChecklistApp() {
           onCreditCardDefaultChange={handleCreditCardDefaultChange}
         />
       ) : null}
+      {unsavedFailure ? (
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-4 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-red-500/40 bg-background px-4 py-3 text-sm shadow-lg"
+        >
+          <span className="min-w-0 flex-1 text-red-600 dark:text-red-400">
+            Your latest changes aren&apos;t saved. {describeHttpError("save to Google Drive", unsavedFailure.status)}
+          </span>
+          <button
+            type="button"
+            onClick={handleRetrySave}
+            disabled={retryingSave}
+            className="shrink-0 cursor-pointer rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50"
+          >
+            {retryingSave ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      ) : null}
       {fileNotice ? (
         <div role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
           {fileNotice}
@@ -657,6 +750,7 @@ export function ChecklistApp() {
       </div>
       {checklist === "payments" ? (
         <PaymentsTotals
+          incomingError={invoicesError}
           incomingEuro={incoming.euro}
           incomingRate={incoming.rate}
           brainrocketTry={incoming.brainrocketTry}
