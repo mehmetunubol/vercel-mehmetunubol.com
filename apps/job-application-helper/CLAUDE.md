@@ -23,9 +23,6 @@ every change. No rationale/history there by design; this file has that.
   it after (see git history for the pattern).
 
 ## Known open items
-- Migration `0005` (`dismissed_jobs`) must be applied with `pnpm db:migrate`
-  for discards to stick; code degrades gracefully without it (see
-  HOW-IT-WORKS.md "Dismissed jobs").
 - Gemini free tier is a **hard 20 requests/day** cap per model (not
   per-minute) — confirmed from a real 429 body's quotaId
   (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Multi-model
@@ -55,5 +52,5 @@ every change. No rationale/history there by design; this file has that.
   - The public landing page (`src/app/page.tsx`) currently states "No
     auto-apply... a human applies" — building this would require
     updating that copy.
-  - `applicationStatusEnum`'s `ready` and `applied` values are currently
-    unused by any code path.
+  - `applicationStatusEnum`'s `ready` and `applied` values are only set
+    manually (status dropdown on `/applications` and the job page).

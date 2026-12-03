@@ -4,6 +4,8 @@ import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
+  aggregatorSettings,
+  applicationStatusEnum,
   applications,
   jobs,
   linkedinSavedSearches,
@@ -30,49 +32,55 @@ export default async function DashboardPage() {
   const userId = await requireUserId();
 
   const countSql = sql<number>`count(*)::int`;
-  const [jobCountRows, applicationRows, matchCountRows, boards, aggregatorSyncs, savedSearches] =
-    userId
-      ? await Promise.all([
-          db.select({ count: countSql }).from(jobs),
-          db.select().from(applications).where(eq(applications.userId, userId)),
-          db
-            .select({ count: countSql })
-            .from(matches)
-            .innerJoin(profiles, eq(matches.profileId, profiles.id))
-            .where(eq(profiles.userId, userId)),
-          db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
-          db.select().from(syncStatus),
-          db
-            .select()
-            .from(linkedinSavedSearches)
-            .where(eq(linkedinSavedSearches.userId, userId))
-            .orderBy(desc(linkedinSavedSearches.createdAt)),
-        ])
-      : [[], [], [], [], [], []];
+  const [
+    jobCountRows,
+    applicationRows,
+    matchCountRows,
+    boards,
+    aggregatorSyncs,
+    savedSearches,
+    aggregatorToggles,
+  ] = userId
+    ? await Promise.all([
+        db.select({ count: countSql }).from(jobs),
+        db.select().from(applications).where(eq(applications.userId, userId)),
+        db
+          .select({ count: countSql })
+          .from(matches)
+          .innerJoin(profiles, eq(matches.profileId, profiles.id))
+          .where(eq(profiles.userId, userId)),
+        db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
+        db.select().from(syncStatus),
+        db
+          .select()
+          .from(linkedinSavedSearches)
+          .where(eq(linkedinSavedSearches.userId, userId))
+          .orderBy(desc(linkedinSavedSearches.createdAt)),
+        db.select().from(aggregatorSettings),
+      ])
+    : [[], [], [], [], [], [], []];
   const jobCount = jobCountRows[0]?.count ?? 0;
   const matchCount = matchCountRows[0]?.count ?? 0;
 
   const aggregatorSyncMap = new Map(aggregatorSyncs.map((row) => [row.id, row.lastSyncedAt]));
-  const syncTargets = [
+  const aggregatorAutoSync = new Map(aggregatorToggles.map((row) => [row.id, row.autoSyncEnabled]));
+  // `inactive` targets aren't refreshed by the daily cron, so a stale time
+  // there is expected — shown muted with the reason instead of red.
+  const syncTargets: { label: string; lastSyncedAt: Date | null; inactive: string | null }[] = [
     ...boards.map((board) => ({
       label: `${board.companyName} (${board.source})`,
       lastSyncedAt: board.lastFetchedAt,
-      paused: !board.active,
+      inactive: !board.active ? "paused" : !board.autoSyncEnabled ? "auto-sync off" : null,
     })),
-    {
-      label: "RemoteOK",
-      lastSyncedAt: aggregatorSyncMap.get("aggregator:remoteok") ?? null,
-      paused: false,
-    },
-    {
-      label: "Arbeitnow",
-      lastSyncedAt: aggregatorSyncMap.get("aggregator:arbeitnow") ?? null,
-      paused: false,
-    },
+    ...(["remoteok", "arbeitnow"] as const).map((id) => ({
+      label: id === "remoteok" ? "RemoteOK" : "Arbeitnow",
+      lastSyncedAt: aggregatorSyncMap.get(`aggregator:${id}`) ?? null,
+      inactive: (aggregatorAutoSync.get(id) ?? true) ? null : "auto-sync off",
+    })),
     ...savedSearches.map((search) => ({
       label: `${search.name} (LinkedIn)`,
       lastSyncedAt: search.lastRunAt,
-      paused: !search.active,
+      inactive: search.active ? null : "auto-sync off",
     })),
   ];
 
@@ -81,10 +89,17 @@ export default async function DashboardPage() {
   ).length;
 
   const stats = [
-    { label: "Tracked jobs", value: jobCount },
+    { label: "Jobs in pool", value: jobCount },
     { label: "Active applications", value: activeApplications },
     { label: "Matches scored", value: matchCount },
   ];
+
+  const statusCounts = applicationStatusEnum.enumValues
+    .map((status) => ({
+      status,
+      count: applicationRows.filter((application) => application.status === status).length,
+    }))
+    .filter((entry) => entry.count > 0);
 
   return (
     <AppShell>
@@ -111,14 +126,33 @@ export default async function DashboardPage() {
           ))}
         </div>
 
+        {statusCounts.length > 0 ? (
+          <Link href="/applications" className="block">
+            <Card className="p-4 transition-colors hover:border-accent/40">
+              <p className="mb-2 text-[11px] font-medium tracking-wide text-muted uppercase">
+                Pipeline
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {statusCounts.map(({ status, count }) => (
+                  <Badge key={status} variant="outline" className="capitalize tabular-nums">
+                    {status} · {count}
+                  </Badge>
+                ))}
+              </div>
+            </Card>
+          </Link>
+        ) : null}
+
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Sync status</CardTitle>
-            <CardDescription>Last sync time per target — boards and aggregators.</CardDescription>
+            <CardDescription>
+              Last sync per source. The daily cron refreshes everything without a muted label.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
             {syncTargets.map((target) => {
-              const freshness = syncFreshness(target.lastSyncedAt, target.paused);
+              const freshness = syncFreshness(target.lastSyncedAt, target.inactive !== null);
               return (
                 <div
                   key={target.label}
@@ -129,7 +163,8 @@ export default async function DashboardPage() {
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${freshness.dot}`}
                       aria-hidden="true"
                     />
-                    {target.label} {target.paused ? <Badge variant="default">paused</Badge> : null}
+                    {target.label}{" "}
+                    {target.inactive ? <Badge variant="default">{target.inactive}</Badge> : null}
                   </span>
                   <span className={`shrink-0 tabular-nums ${freshness.text}`}>
                     {formatTimeAgo(target.lastSyncedAt)}
@@ -167,9 +202,7 @@ export default async function DashboardPage() {
                 <CardTitle className="flex items-center justify-between gap-2 group-hover:text-accent">
                   Search preferences <span aria-hidden="true">→</span>
                 </CardTitle>
-                <CardDescription>
-                  Keywords and locations that drive filtering and auto-match.
-                </CardDescription>
+                <CardDescription>Keywords and locations that filter the Jobs list.</CardDescription>
               </CardHeader>
             </Card>
           </Link>
