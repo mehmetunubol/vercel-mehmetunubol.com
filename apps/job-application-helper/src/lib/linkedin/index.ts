@@ -6,6 +6,7 @@ import type { NormalizedJob } from "@/lib/jobs";
 import { buildDuplicateKeyIndex, normalizedJobKey } from "./dedupe";
 import type { LinkedInSearchFilters } from "./filters";
 import { resolveGeoId } from "./geo";
+import { BlockedError, RateLimitError } from "./errors";
 import { fetchJobDescription, pageSearch } from "./scraper";
 
 export { RateLimitError, BlockedError } from "./errors";
@@ -41,6 +42,25 @@ async function resolveFilters(savedSearch: SavedSearch): Promise<LinkedInSearchF
     sort: savedSearch.sort === "R" ? "relevance" : "newest",
     radiusMiles: savedSearch.radiusMiles ?? undefined,
   };
+}
+
+/**
+ * One posting's detail page failing (removed listing, changed markup) must
+ * not abort the whole run — the card is still saved, with an empty
+ * description. Rate limits and soft blocks still propagate: every later
+ * request would fail the same way.
+ */
+async function fetchDescriptionOrEmpty(jobId: string): Promise<string> {
+  try {
+    return await fetchJobDescription(jobId);
+  } catch (error) {
+    if (error instanceof RateLimitError || error instanceof BlockedError) throw error;
+    console.warn(
+      `LinkedIn description fetch failed for job ${jobId}; saving without description:`,
+      error,
+    );
+    return "";
+  }
 }
 
 function delay(): Promise<void> {
@@ -88,7 +108,7 @@ export async function runSavedSearch(
       if (duplicateIndex.has(key) || dismissedIds.has(card.jobId)) continue;
       if (outOfTime()) return { jobs: results, complete: false };
 
-      const description = await fetchJobDescription(card.jobId);
+      const description = await fetchDescriptionOrEmpty(card.jobId);
       await delay();
 
       results.push({

@@ -103,8 +103,17 @@ export default async function JobsPage({
         WHERE ${applications.jobId} = ${jobs.id} AND ${applications.userId} = ${userId}
       ) THEN 1 ELSE 0 END)`
     : sql<number>`0`;
+  // Your most recent match score for the job, across your profiles.
+  const scoreSql = userId
+    ? sql<number | null>`(
+        SELECT ${matches.score} FROM ${matches}
+        INNER JOIN ${profiles} ON ${profiles.id} = ${matches.profileId}
+        WHERE ${matches.jobId} = ${jobs.id} AND ${profiles.userId} = ${userId}
+        ORDER BY ${matches.createdAt} DESC LIMIT 1
+      )`
+    : sql<number | null>`NULL`;
   const filteredJobs = await db
-    .select({ ...getTableColumns(jobs), applicationStatus: applicationStatusSql })
+    .select({ ...getTableColumns(jobs), applicationStatus: applicationStatusSql, score: scoreSql })
     .from(jobs)
     .where(whereClause)
     .orderBy(progressedRank, desc(jobs.discoveredAt))
@@ -121,15 +130,20 @@ export default async function JobsPage({
     : [];
   const recentlyDiscarded = await listRecentlyDiscarded();
 
-  const recommended = latestProfile
+  // Latest score per job (a re-run match adds a new row), best first.
+  const latestScores = latestProfile
     ? await db
-        .select({ job: jobs, score: matches.score })
+        .selectDistinctOn([matches.jobId], {
+          job: jobs,
+          score: matches.score,
+          applicationStatus: applicationStatusSql,
+        })
         .from(matches)
         .innerJoin(jobs, eq(matches.jobId, jobs.id))
         .where(eq(matches.profileId, latestProfile.id))
-        .orderBy(desc(matches.score))
-        .limit(10)
+        .orderBy(matches.jobId, desc(matches.createdAt))
     : [];
+  const recommended = latestScores.sort((a, b) => b.score - a.score).slice(0, 10);
 
   const pageHref = (targetPage: number) => {
     const params = new URLSearchParams();
@@ -167,7 +181,7 @@ export default async function JobsPage({
               <CardTitle className="text-base">Recommended for you</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {recommended.map(({ job, score }) => (
+              {recommended.map(({ job, score, applicationStatus }) => (
                 <Link
                   key={job.id}
                   href={`/jobs/${job.id}`}
@@ -176,12 +190,16 @@ export default async function JobsPage({
                   <span className="min-w-0 truncate">
                     {job.title} <span className="text-muted">— {job.company}</span>
                   </span>
-                  <Badge
-                    variant={score >= 70 ? "accent" : "default"}
-                    className="shrink-0 tabular-nums"
-                  >
-                    {score}/100
-                  </Badge>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {applicationStatus ? (
+                      <Badge variant="outline" className="capitalize">
+                        {applicationStatus}
+                      </Badge>
+                    ) : null}
+                    <Badge variant={score >= 70 ? "accent" : "default"} className="tabular-nums">
+                      {score}/100
+                    </Badge>
+                  </span>
                 </Link>
               ))}
             </CardContent>
@@ -330,7 +348,20 @@ export default async function JobsPage({
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5">
-                          {job.applicationStatus ? <Badge variant="accent">Tracked</Badge> : null}
+                          {job.score !== null ? (
+                            <Badge
+                              variant={job.score >= 70 ? "accent" : "default"}
+                              className="tabular-nums"
+                              title="Your latest match score"
+                            >
+                              {Math.round(job.score)}
+                            </Badge>
+                          ) : null}
+                          {job.applicationStatus ? (
+                            <Badge variant="accent" className="capitalize">
+                              {job.applicationStatus}
+                            </Badge>
+                          ) : null}
                           <Badge variant="outline">{job.source}</Badge>
                         </span>
                       </Link>

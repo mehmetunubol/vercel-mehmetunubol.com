@@ -50,6 +50,10 @@ per `(source, externalId)` in the batch (the last one), truncates title /
 company / location to 256 characters, and drops rows whose `externalId` is
 empty or longer than 256 characters.
 
+Descriptions sent as HTML are converted to plain text by `htmlToPlainText()`
+(`src/lib/html.ts`); input whose tags are themselves entity-escaped
+(`&lt;p&gt;…`, as Greenhouse sends it) is unescaped once first.
+
 Dismissed jobs are skipped: `upsertJobs()` drops any `(source, externalId)`
 present in the `dismissed_jobs` table (see "Dismissed jobs" below), and
 LinkedIn runs skip dismissed job ids before fetching their descriptions.
@@ -142,7 +146,9 @@ Implementation: `src/lib/linkedin/`.
   geoId, pages results (with the cutoff above), drops cross-source
   duplicates, fetches a description per new listing via
   `fetchJobDescription()` (also 2–5s delayed), and returns
-  `{ jobs: NormalizedJob[], complete }` for `upsertJobs()`. It takes an
+  `{ jobs: NormalizedJob[], complete }` for `upsertJobs()`. If one posting's
+  detail request fails for any reason other than a rate limit or soft block,
+  that job is saved with an empty description and the run continues. It takes an
   optional deadline (manual Run: 240s; cron: 240s from the start of the cron
   run); once reached it stops and returns `complete: false`. Callers save the
   jobs found so far but only set `last_run_at` when `complete` is true, so a
@@ -341,7 +347,23 @@ replaces the cover letter text. Cards on `/applications` show "cover letter"
 
 Each row on `/jobs` shows the title, company, location and age: "posted
 … ago" from `postedAt` when the source gives one, otherwise "found … ago"
-from `discoveredAt`.
+from `discoveredAt`. Badges show your latest match score for the job (across
+your profiles; highlighted at 70+) and your application status if tracked.
+
+"Recommended for you" lists your 10 best-scoring jobs for your latest
+profile, using each job's most recent score (re-running a match replaces its
+entry rather than adding another), with your application status if tracked.
+
+## Dashboard
+
+Stats: **Jobs in pool** (all jobs in the shared table), **Active
+applications** (yours, excluding `rejected` and `offer`), **Matches scored**
+(yours). A **Pipeline** card lists your application count per status (only
+non-zero statuses) and links to `/applications`. **Sync status** lists every
+board, aggregator and your saved searches with the time since last sync:
+green under 24h, amber under 72h, red otherwise or never. Sources the daily
+cron skips are muted and labelled `paused` (untracked board) or `auto-sync
+off`.
 
 ## Profile upload
 
