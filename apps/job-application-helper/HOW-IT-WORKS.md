@@ -314,6 +314,11 @@ error, LinkedIn rate-limit/block) is shown inline under the button instead of
 throwing. The page sets `maxDuration = 300` so these actions get the full
 function time limit.
 
+A page that fails to render shows an error screen with **Try again** (re-renders
+the page) and a link to the dashboard. A job id that doesn't exist — or isn't a
+valid id — shows a not-found page linking back to `/jobs`; this is what an old
+link to a closed or discarded job leads to.
+
 ## Sync progress indicator
 
 Any Sync/Run/Discard/Clear button sets `aria-busy="true"` on itself while its

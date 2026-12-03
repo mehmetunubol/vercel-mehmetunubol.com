@@ -240,41 +240,46 @@ async function saveApplicationDetails(
   return { ok: true };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [job] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
-  if (!job) notFound();
-
+  // A malformed id would make Postgres reject the uuid cast — treat it as missing.
+  if (!UUID_PATTERN.test(id)) notFound();
   const userId = await requireUserId();
-  const userProfiles = userId
-    ? await db
-        .select()
-        .from(profiles)
-        .where(eq(profiles.userId, userId))
-        .orderBy(desc(profiles.createdAt))
-    : [];
+  // Independent reads run concurrently — each is a separate round trip on neon-http.
+  const [[job], userProfiles, [application]] = await Promise.all([
+    db.select().from(jobs).where(eq(jobs.id, id)).limit(1),
+    userId
+      ? db
+          .select()
+          .from(profiles)
+          .where(eq(profiles.userId, userId))
+          .orderBy(desc(profiles.createdAt))
+      : Promise.resolve([]),
+    userId
+      ? db
+          .select()
+          .from(applications)
+          .where(and(eq(applications.jobId, id), eq(applications.userId, userId)))
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+  if (!job) notFound();
   const latestProfile = userProfiles[0];
 
   const profileIds = userProfiles.map((profile) => profile.id);
-  const [latestMatch] =
+  const [[latestMatch], history] = await Promise.all([
     profileIds.length > 0
-      ? await db
+      ? db
           .select()
           .from(matches)
           .where(and(eq(matches.jobId, id), inArray(matches.profileId, profileIds)))
           .orderBy(desc(matches.createdAt))
           .limit(1)
-      : [];
-
-  const [application] = userId
-    ? await db
-        .select()
-        .from(applications)
-        .where(and(eq(applications.jobId, id), eq(applications.userId, userId)))
-        .limit(1)
-    : [];
-
-  const history = application ? await getStatusHistory(application.id) : [];
+      : Promise.resolve([]),
+    application ? getStatusHistory(application.id) : Promise.resolve([]),
+  ]);
   const parsedRationale = latestMatch
     ? matchRationaleSchema.safeParse(latestMatch.rationale)
     : null;
