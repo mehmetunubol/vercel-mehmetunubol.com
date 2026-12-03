@@ -1,6 +1,8 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@repo/ui";
 import { AuthError } from "next-auth";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { clientIp, isLoginBlocked, LOGIN_WINDOW_MINUTES } from "@/lib/login-limit";
 import { signIn } from "@/lib/auth";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -28,7 +30,9 @@ async function login(formData: FormData) {
     await signIn("credentials", { username, password, redirectTo });
   } catch (error) {
     if (error instanceof AuthError) {
-      const params = new URLSearchParams({ error: "1" });
+      const blocked =
+        typeof username === "string" && (await isLoginBlocked(username, clientIp(await headers())));
+      const params = new URLSearchParams({ error: blocked ? "locked" : "1" });
       if (redirectTo !== "/dashboard") params.set("callbackUrl", redirectTo);
       redirect(`/login?${params.toString()}`);
     }
@@ -59,7 +63,9 @@ export default async function LoginPage({
             <input type="hidden" name="callbackUrl" value={redirectTo} />
             {error ? (
               <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
-                Invalid username or password.
+                {error === "locked"
+                  ? `Too many failed attempts — wait ${LOGIN_WINDOW_MINUTES} minutes and try again.`
+                  : "Invalid username or password."}
               </p>
             ) : null}
             <div className="space-y-1">

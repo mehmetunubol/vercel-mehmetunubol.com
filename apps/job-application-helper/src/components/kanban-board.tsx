@@ -3,6 +3,7 @@
 import { Badge, Card } from "@repo/ui";
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import { formatTimeAgo } from "@/lib/format";
 
 export interface KanbanApplication {
   id: string;
@@ -12,6 +13,8 @@ export interface KanbanApplication {
   jobCompany: string;
   hasCoverLetter?: boolean;
   hasNotes?: boolean;
+  /** ISO time the application entered its current status, if known. */
+  statusSince?: string | null;
 }
 
 export interface KanbanColumn {
@@ -24,10 +27,13 @@ export function KanbanBoard({
   columns,
   applications,
   moveAction,
+  followUpAfterDays,
 }: {
   columns: KanbanColumn[];
   applications: KanbanApplication[];
   moveAction: (applicationId: string, status: string) => Promise<{ ok: boolean }>;
+  /** "applied" cards older than this many days are flagged for a follow-up. */
+  followUpAfterDays?: number;
 }) {
   // Optimistic overrides keyed by application id, layered over the server
   // props during render — once `applications` reflects the new status (after
@@ -128,6 +134,18 @@ export function KanbanBoard({
                     {application.jobTitle}
                   </Link>
                   <p className="truncate text-xs text-muted">{application.jobCompany}</p>
+                  {application.statusSince && !overrides[application.id] ? (
+                    <p className="mt-1 text-xs text-muted" suppressHydrationWarning>
+                      {application.status === "applied" ? "applied" : "in this stage"}{" "}
+                      {formatTimeAgo(new Date(application.statusSince))}
+                      {application.status === "applied" &&
+                      followUpAfterDays !== undefined &&
+                      Date.now() - new Date(application.statusSince).getTime() >=
+                        followUpAfterDays * 86_400_000 ? (
+                        <span className="ml-1.5 font-medium text-amber-500">· follow up</span>
+                      ) : null}
+                    </p>
+                  ) : null}
                   {application.hasCoverLetter || application.hasNotes ? (
                     <p className="mt-1 text-xs text-muted">
                       {[

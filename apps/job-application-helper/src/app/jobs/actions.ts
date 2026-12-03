@@ -2,6 +2,7 @@
 
 import { and, eq, inArray, ne, not, notExists } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import type { ActionResult } from "@/components/action-form";
 import { autoMatchNewJobsForUser } from "@/lib/auto-match";
@@ -464,4 +465,31 @@ export async function restoreDismissedJob(formData: FormData) {
 
   await restoreDismissed(source, externalId);
   revalidatePath("/jobs");
+}
+
+/** Discards one job from its detail page, then returns to /jobs. Tracked jobs can't be discarded. */
+export async function discardJobAction(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+
+  const jobId = formData.get("jobId");
+  if (typeof jobId !== "string") return { ok: false, message: "Missing job." };
+
+  const removed = await db
+    .delete(jobs)
+    .where(and(eq(jobs.id, jobId), notTrackedClause))
+    .returning(removedJobColumns);
+  if (removed.length === 0) {
+    return {
+      ok: false,
+      message: "This job is tracked in an application, so it can't be discarded.",
+    };
+  }
+  await recordDismissed(removed, "discarded");
+  revalidatePath("/jobs");
+  revalidatePath("/dashboard");
+  redirect("/jobs");
 }

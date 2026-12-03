@@ -9,6 +9,9 @@ import { applicationStatusEnum, applications, jobs, matches, profiles } from "@/
 import { isGeminiQuotaExhaustedForToday } from "@/lib/gemini";
 import { matchJobToProfile, matchRationaleSchema } from "@/lib/matching";
 import { profileDataSchema } from "@/lib/profile-schema";
+import { getStatusHistory, recordStatusEvents } from "@/lib/status-history";
+import { formatDate } from "@/lib/format";
+import { discardJobAction } from "../actions";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
@@ -66,6 +69,13 @@ async function runMatch(
         eq(applications.userId, userId),
         eq(applications.status, "discovered"),
       ),
+    )
+    .returning({ id: applications.id })
+    .then((rows) =>
+      recordStatusEvents(
+        rows.map((row) => row.id),
+        "matched",
+      ),
     );
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/applications");
@@ -121,10 +131,13 @@ async function draftCoverLetter(
         ...(advance ? { status: "drafted" as const } : {}),
       })
       .where(eq(applications.id, existing.id));
+    if (advance) await recordStatusEvents([existing.id], "drafted");
   } else {
-    await db
+    const [created] = await db
       .insert(applications)
-      .values({ userId, jobId, profileId, coverLetter, status: "drafted" });
+      .values({ userId, jobId, profileId, coverLetter, status: "drafted" })
+      .returning({ id: applications.id });
+    await recordStatusEvents([created!.id], "drafted");
   }
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/applications");
@@ -166,13 +179,12 @@ async function trackApplication(
     .orderBy(desc(matches.createdAt))
     .limit(1);
 
-  await db.insert(applications).values({
-    userId,
-    jobId,
-    profileId,
-    matchId: latestMatch?.id,
-    status: latestMatch ? "matched" : "discovered",
-  });
+  const status = latestMatch ? "matched" : "discovered";
+  const [created] = await db
+    .insert(applications)
+    .values({ userId, jobId, profileId, matchId: latestMatch?.id, status })
+    .returning({ id: applications.id });
+  await recordStatusEvents([created!.id], status);
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/applications");
   return { ok: true };
@@ -202,10 +214,18 @@ async function saveApplicationDetails(
     return { ok: false, message: "Unknown status." };
   }
 
+  const [before] = await db
+    .select({ status: applications.status })
+    .from(applications)
+    .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
+    .limit(1);
+  if (!before) return { ok: false, message: "Application not found." };
+
+  const nextStatus = status as (typeof applicationStatusEnum.enumValues)[number];
   const updated = await db
     .update(applications)
     .set({
-      status: status as (typeof applicationStatusEnum.enumValues)[number],
+      status: nextStatus,
       coverLetter: coverLetter || null,
       notes: notes || null,
       updatedAt: new Date(),
@@ -213,6 +233,7 @@ async function saveApplicationDetails(
     .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)))
     .returning({ id: applications.id });
   if (updated.length === 0) return { ok: false, message: "Application not found." };
+  if (before.status !== nextStatus) await recordStatusEvents([applicationId], nextStatus);
 
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/applications");
@@ -253,6 +274,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         .limit(1)
     : [];
 
+  const history = application ? await getStatusHistory(application.id) : [];
   const parsedRationale = latestMatch
     ? matchRationaleSchema.safeParse(latestMatch.rationale)
     : null;
@@ -319,6 +341,18 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             No profile yet — visit Profile to fetch or upload one first.
           </p>
         )}
+
+        {!application ? (
+          <ActionForm
+            action={discardJobAction}
+            hiddenFields={{ jobId: job.id }}
+            submitLabel="Discard this job"
+            pendingText="Discarding…"
+            size="sm"
+            variant="ghost"
+            className="inline-flex flex-col items-start gap-1.5 [&>button]:text-red-500"
+          />
+        ) : null}
 
         {latestMatch ? (
           <Card>
@@ -415,6 +449,29 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
                   />
                 </label>
               </ActionForm>
+              {history.length > 0 ? (
+                <div className="mt-6 space-y-2 border-t border-border pt-4">
+                  <h3 className="text-xs font-medium tracking-wide text-muted uppercase">
+                    History
+                  </h3>
+                  <ol className="space-y-1 text-sm">
+                    {history.map((event, index) => (
+                      <li
+                        key={`${event.status}-${index}`}
+                        className="flex items-center justify-between gap-3"
+                      >
+                        <span className="capitalize">{event.status}</span>
+                        <time
+                          dateTime={event.at.toISOString()}
+                          className="text-xs text-muted tabular-nums"
+                        >
+                          {formatDate(event.at)}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         ) : null}

@@ -10,3 +10,13 @@ export function formatTimeAgo(date: Date | null, now = Date.now()): string {
   const diffDays = Math.round(diffHours / 24);
   return `${diffDays}d ago`;
 }
+
+/** "3 Dec 2026" — fixed locale and UTC so server and browser render the same text. */
+export function formatDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}

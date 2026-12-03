@@ -1,8 +1,13 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { applicationStatusEnum, applications } from "@/lib/db/schema";
+import {
+  FOLLOW_UP_AFTER_DAYS,
+  getCurrentStatusSince,
+  recordStatusEvents,
+} from "@/lib/status-history";
 import { AppShell } from "@/components/app-shell";
 import { KanbanBoard, type KanbanApplication, type KanbanColumn } from "@/components/kanban-board";
 
@@ -36,10 +41,22 @@ async function updateApplicationStatus(
   if (!userId) return { ok: false };
   if (!STATUSES.includes(status as (typeof STATUSES)[number])) return { ok: false };
 
-  await db
+  const nextStatus = status as (typeof STATUSES)[number];
+  const updated = await db
     .update(applications)
-    .set({ status: status as (typeof STATUSES)[number], updatedAt: new Date() })
-    .where(and(eq(applications.id, applicationId), eq(applications.userId, userId)));
+    .set({ status: nextStatus, updatedAt: new Date() })
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.userId, userId),
+        ne(applications.status, nextStatus),
+      ),
+    )
+    .returning({ id: applications.id });
+  await recordStatusEvents(
+    updated.map((row) => row.id),
+    nextStatus,
+  );
 
   revalidatePath("/applications");
   return { ok: true };
@@ -55,6 +72,8 @@ export default async function ApplicationsPage() {
       })
     : [];
 
+  const statusSince = await getCurrentStatusSince(rows);
+
   const kanbanApplications: KanbanApplication[] = rows.map((row) => ({
     id: row.id,
     status: row.status,
@@ -63,6 +82,7 @@ export default async function ApplicationsPage() {
     jobCompany: row.job?.company ?? "",
     hasCoverLetter: Boolean(row.coverLetter),
     hasNotes: Boolean(row.notes),
+    statusSince: statusSince.get(row.id)?.toISOString() ?? null,
   }));
 
   return (
@@ -80,6 +100,7 @@ export default async function ApplicationsPage() {
           columns={COLUMNS}
           applications={kanbanApplications}
           moveAction={updateApplicationStatus}
+          followUpAfterDays={FOLLOW_UP_AFTER_DAYS}
         />
       </div>
     </AppShell>
