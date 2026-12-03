@@ -266,9 +266,13 @@ which picks the active model and passes it into the caller's callback:
 - On a 429, checks whether it's the daily-quota error specifically. If so,
   it does **not** retry that model (the `retryDelay` a daily-quota 429
   reports doesn't mean the daily cap actually resets that soon — retrying
-  just fails again) and instead remembers that model's exhaustion until the
-  next UTC day, then immediately retries the same call against the next
-  configured model. `getActiveGeminiModel()` recomputes the first
+  just fails again) and instead marks that model exhausted until the next
+  midnight Pacific time (when Gemini's daily quotas reset;
+  `nextPacificMidnight()`), then immediately retries the same call against
+  the next configured model. Exhaustion is stored in the `sync_status` table
+  (`id = gemini-quota:<model>`, `last_synced_at` = exhausted until), so every
+  serverless instance skips the model; each instance re-reads it at most
+  once a minute. `getActiveGeminiModel()` recomputes the first
   non-exhausted model on every call (rather than sticking wherever it last
   switched to), so a model tried again the next day is the primary one
   first, not whatever fallback was last used. Only once every configured
@@ -377,6 +381,16 @@ reported as a normal Gemini failure instead of crashing the action.
 Visiting a page while signed out redirects to `/login?callbackUrl=<path>`;
 after signing in you land on that page (only same-site paths are accepted,
 otherwise `/dashboard`).
+
+## Closed postings
+
+Greenhouse/Lever boards and RemoteOK return their complete current listing
+on every sync. After each such sync (manual or cron), `removeClosedJobs()`
+deletes that board's (or RemoteOK's) stored jobs that are no longer in the
+listing — except jobs that have an `applications` row, which are kept. Their
+match scores are deleted with them. A fetch that returns zero jobs removes
+nothing. Arbeitnow and LinkedIn fetch incrementally, so their jobs are only
+removed by the cleanup cron.
 
 ## Dismissed jobs
 

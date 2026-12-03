@@ -13,9 +13,9 @@ import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
 
-function geminiFailureMessage(): string {
-  return isGeminiQuotaExhaustedForToday()
-    ? "Gemini's free-tier daily quota (20 requests) is used up — try again after it resets."
+async function geminiFailureMessage(): Promise<string> {
+  return (await isGeminiQuotaExhaustedForToday())
+    ? "Gemini's free-tier daily quota is used up on every configured model — it resets at midnight Pacific time."
     : "Gemini didn't return a result (transient error) — try again in a bit.";
 }
 
@@ -49,7 +49,7 @@ async function runMatch(
     profileData,
     job.location,
   );
-  if (!result) return { ok: false, message: geminiFailureMessage() };
+  if (!result) return { ok: false, message: await geminiFailureMessage() };
 
   const [match] = await db
     .insert(matches)
@@ -101,7 +101,7 @@ async function draftCoverLetter(
     job.rawDescription,
     profileData,
   );
-  if (!coverLetter) return { ok: false, message: geminiFailureMessage() };
+  if (!coverLetter) return { ok: false, message: await geminiFailureMessage() };
 
   const [existing] = await db
     .select()

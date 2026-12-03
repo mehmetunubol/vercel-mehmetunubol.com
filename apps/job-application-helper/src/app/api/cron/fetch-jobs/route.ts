@@ -12,7 +12,7 @@ import {
   syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
-import { recordSyncStatus, upsertJobs } from "@/lib/jobs";
+import { recordSyncStatus, removeClosedJobs, upsertJobs } from "@/lib/jobs";
 import { runSavedSearch } from "@/lib/linkedin";
 
 // Vercel's ceiling for this plan. LinkedIn runs are paced at 2-5s per
@@ -22,7 +22,11 @@ export const maxDuration = 300;
 const LINKEDIN_DEADLINE_OFFSET_MS = 240_000;
 
 async function isAggregatorAutoSyncEnabled(id: string): Promise<boolean> {
-  const [setting] = await db.select().from(aggregatorSettings).where(eq(aggregatorSettings.id, id)).limit(1);
+  const [setting] = await db
+    .select()
+    .from(aggregatorSettings)
+    .where(eq(aggregatorSettings.id, id))
+    .limit(1);
   return setting?.autoSyncEnabled ?? true; // no row yet = default on
 }
 
@@ -60,14 +64,20 @@ export async function GET(request: Request) {
           ? await fetchGreenhouseJobs(board.boardToken, board.companyName)
           : await fetchLeverJobs(board.boardToken, board.companyName);
       const { processed } = await upsertJobs(normalized, board.id);
-      await db.update(trackedBoards).set({ lastFetchedAt: new Date() }).where(eq(trackedBoards.id, board.id));
+      await removeClosedJobs({ source: board.source, trackedBoardId: board.id }, normalized);
+      await db
+        .update(trackedBoards)
+        .set({ lastFetchedAt: new Date() })
+        .where(eq(trackedBoards.id, board.id));
       return processed;
     });
   }
 
   if (await isAggregatorAutoSyncEnabled("remoteok")) {
     results.remoteok = await step("remoteok", async () => {
-      const { processed } = await upsertJobs(await fetchRemoteOkJobs());
+      const remoteOkJobs = await fetchRemoteOkJobs();
+      const { processed } = await upsertJobs(remoteOkJobs);
+      await removeClosedJobs({ source: "remoteok" }, remoteOkJobs);
       await recordSyncStatus("aggregator:remoteok");
       return processed;
     });
@@ -75,8 +85,14 @@ export async function GET(request: Request) {
 
   if (await isAggregatorAutoSyncEnabled("arbeitnow")) {
     results.arbeitnow = await step("arbeitnow", async () => {
-      const [status] = await db.select().from(syncStatus).where(eq(syncStatus.id, "aggregator:arbeitnow")).limit(1);
-      const { processed } = await upsertJobs(await fetchArbeitnowJobs(status?.lastSyncedAt.getTime()));
+      const [status] = await db
+        .select()
+        .from(syncStatus)
+        .where(eq(syncStatus.id, "aggregator:arbeitnow"))
+        .limit(1);
+      const { processed } = await upsertJobs(
+        await fetchArbeitnowJobs(status?.lastSyncedAt.getTime()),
+      );
       await recordSyncStatus("aggregator:arbeitnow");
       return processed;
     });
@@ -106,7 +122,9 @@ export async function GET(request: Request) {
     });
   }
 
-  const usersWithPrefs = await db.select({ userId: searchPreferences.userId }).from(searchPreferences);
+  const usersWithPrefs = await db
+    .select({ userId: searchPreferences.userId })
+    .from(searchPreferences);
   const autoMatchResults: Record<string, unknown> = {};
   for (const { userId } of usersWithPrefs) {
     autoMatchResults[userId] = await autoMatchNewJobsForUser(userId);

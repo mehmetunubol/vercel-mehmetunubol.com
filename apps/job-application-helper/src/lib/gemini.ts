@@ -1,4 +1,7 @@
 import { ApiError, GoogleGenAI } from "@google/genai";
+import { like } from "drizzle-orm";
+import { db } from "@/lib/db";
+import { syncStatus } from "@/lib/db/schema";
 
 export const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -48,8 +51,10 @@ function configuredModels(): string[] {
  * again first once its quota resets, instead of the app getting stuck on
  * whatever fallback it last switched to.
  */
-export function getActiveGeminiModel(): string | null {
-  return configuredModels().find((model) => !isModelExhaustedForToday(model)) ?? null;
+export async function getActiveGeminiModel(): Promise<string | null> {
+  const exhausted = await loadExhaustion();
+  const now = Date.now();
+  return configuredModels().find((model) => !((exhausted.get(model) ?? 0) > now)) ?? null;
 }
 
 function isRateLimitError(error: unknown): boolean {
@@ -68,38 +73,90 @@ function retryDelayMsFromError(error: unknown): number | null {
   return match ? Number(match[1]) * 1000 : null;
 }
 
-// Free-tier Flash's quota is a hard 20-requests-per-day cap
+// Free-tier quota is a hard per-model requests-per-day cap
 // (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`), not a per-minute
 // one — confirmed from the actual 429 body's quotaId. The `retryDelay` a
-// daily-quota 429 reports (observed: ~57s) reflects some internal check
-// interval, not when the daily quota actually resets — retrying after it
-// just 429s again. So once this specific quota is hit, don't retry within
-// this call, and remember it process-wide until the next UTC day so every
-// later call (across every feature) fails fast without wasting a request
-// that's certain to be rejected anyway.
+// daily-quota 429 reports doesn't reflect when the quota resets — retrying
+// after it just 429s again. So once this specific quota is hit, the model is
+// marked exhausted until the next reset and skipped by every later call.
 function isDailyQuotaError(error: unknown): boolean {
   return (
     error instanceof Error && error.message.includes("GenerateRequestsPerDayPerProjectPerModel")
   );
 }
 
-function nextUtcMidnight(): number {
-  const now = new Date();
-  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+/**
+ * Gemini's requests-per-day quotas reset at midnight Pacific time (per
+ * Google's rate-limit docs), not UTC. Returns that instant (ms) after `now`,
+ * DST-aware via Intl.
+ */
+export function nextPacificMidnight(now = Date.now()): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(new Date(now));
+  const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
+  // Pacific is UTC-7 or UTC-8; start from 07:00 UTC on the next Pacific
+  // calendar day and step to 08:00 UTC if that's still before midnight there.
+  const candidate = Date.UTC(part("year"), part("month") - 1, part("day") + 1, 7);
+  const hourThere = Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour: "numeric",
+      hourCycle: "h23",
+    }).format(new Date(candidate)),
+  );
+  return hourThere === 0 ? candidate : candidate + 3_600_000;
 }
 
-// Each model has its own daily quota, so exhaustion is tracked per model
-// rather than as a single process-wide flag.
-const dailyQuotaExhaustedUntil = new Map<string, number>();
+// Exhaustion is shared across serverless instances through the sync_status
+// table (`id = "gemini-quota:<model>"`, `last_synced_at` = exhausted until),
+// cached in memory briefly so every call doesn't hit the database.
+const QUOTA_ROW_PREFIX = "gemini-quota:";
+const EXHAUSTION_CACHE_MS = 60_000;
+let exhaustionCache: { loadedAt: number; until: Map<string, number> } | null = null;
 
-function isModelExhaustedForToday(model: string): boolean {
-  const until = dailyQuotaExhaustedUntil.get(model);
-  return until !== undefined && Date.now() < until;
+async function loadExhaustion(): Promise<Map<string, number>> {
+  if (exhaustionCache && Date.now() - exhaustionCache.loadedAt < EXHAUSTION_CACHE_MS) {
+    return exhaustionCache.until;
+  }
+  const until = new Map<string, number>();
+  try {
+    const rows = await db
+      .select()
+      .from(syncStatus)
+      .where(like(syncStatus.id, `${QUOTA_ROW_PREFIX}%`));
+    for (const row of rows)
+      until.set(row.id.slice(QUOTA_ROW_PREFIX.length), row.lastSyncedAt.getTime());
+  } catch (error) {
+    // A database hiccup must not block Gemini calls — fall back to whatever
+    // this instance already knows.
+    console.error("Couldn't load Gemini quota state:", error);
+    if (exhaustionCache) return exhaustionCache.until;
+  }
+  exhaustionCache = { loadedAt: Date.now(), until };
+  return until;
+}
+
+async function markExhausted(model: string): Promise<void> {
+  const until = new Date(nextPacificMidnight());
+  const cached = await loadExhaustion();
+  cached.set(model, until.getTime());
+  try {
+    await db
+      .insert(syncStatus)
+      .values({ id: `${QUOTA_ROW_PREFIX}${model}`, lastSyncedAt: until })
+      .onConflictDoUpdate({ target: syncStatus.id, set: { lastSyncedAt: until } });
+  } catch (error) {
+    console.error(`Couldn't persist Gemini quota state for ${model}:`, error);
+  }
 }
 
 /** Lets callers show a specific "try again tomorrow" message instead of a generic failure. */
-export function isGeminiQuotaExhaustedForToday(): boolean {
-  return getActiveGeminiModel() === null;
+export async function isGeminiQuotaExhaustedForToday(): Promise<boolean> {
+  return (await getActiveGeminiModel()) === null;
 }
 
 // Every Gemini caller in this app (manual match, cover letter draft, CV
@@ -142,7 +199,7 @@ export async function withGeminiRetry<T>(
   attempts = configuredModels().length + 2,
 ): Promise<T | null> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const model = getActiveGeminiModel();
+    const model = await getActiveGeminiModel();
     if (!model) {
       console.error(
         "Gemini daily quota already exhausted on every configured model — skipping call.",
@@ -155,7 +212,7 @@ export async function withGeminiRetry<T>(
       return await fn(model);
     } catch (error) {
       if (isDailyQuotaError(error)) {
-        dailyQuotaExhaustedUntil.set(model, nextUtcMidnight());
+        await markExhausted(model);
         console.error(
           `Gemini daily quota exhausted for ${model}, trying next configured model:`,
           error,

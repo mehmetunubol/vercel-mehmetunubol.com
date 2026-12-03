@@ -21,7 +21,7 @@ import {
   trackedBoards,
 } from "@/lib/db/schema";
 import { recordDismissed, restoreDismissed } from "@/lib/dismissed";
-import { recordSyncStatus, upsertJobs } from "@/lib/jobs";
+import { recordSyncStatus, removeClosedJobs, upsertJobs } from "@/lib/jobs";
 import { BlockedError, RateLimitError, runSavedSearch } from "@/lib/linkedin";
 import { preferenceWhereClause } from "@/lib/preferences";
 import {
@@ -123,6 +123,7 @@ export async function syncBoard(
   try {
     const normalized = await fetchBoardJobs(board.source, board.boardToken, board.companyName);
     await upsertJobs(normalized, board.id);
+    await removeClosedJobs({ source: board.source, trackedBoardId: board.id }, normalized);
     await db
       .update(trackedBoards)
       .set({ lastFetchedAt: new Date() })
@@ -237,6 +238,8 @@ export async function syncAggregator(
       normalized = await fetchArbeitnowJobs(status?.lastSyncedAt.getTime());
     }
     await upsertJobs(normalized);
+    // RemoteOK returns its full current listing; Arbeitnow is incremental.
+    if (source === "remoteok") await removeClosedJobs({ source }, normalized);
     await recordSyncStatus(`aggregator:${source}`);
     await autoMatchNewJobsForUser(userId);
   } catch (error) {
