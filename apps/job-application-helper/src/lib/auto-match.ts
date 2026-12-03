@@ -59,7 +59,7 @@ export async function autoMatchNewJobsForUser(userId: string) {
   // no extra spacing needed here on top of that.
   let matched = 0;
   for (const job of candidates) {
-    if (isGeminiQuotaExhaustedForToday()) break; // rest of the batch would just fail too
+    if (await isGeminiQuotaExhaustedForToday()) break; // rest of the batch would just fail too
 
     const result = await matchJobToProfile(job.title, job.company, job.rawDescription, profileData, job.location);
     if (result) {
