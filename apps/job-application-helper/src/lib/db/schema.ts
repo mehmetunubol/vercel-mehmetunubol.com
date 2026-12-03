@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   jsonb,
   pgEnum,
   pgTable,
@@ -187,6 +188,36 @@ export const applications = pgTable("applications", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// One row per status an application has been in, with when it got there —
+// the source for "applied on", follow-up reminders and the status timeline.
+export const applicationStatusEvents = pgTable(
+  "application_status_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    status: applicationStatusEnum("status").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [index("application_status_events_application_id_idx").on(table.applicationId)],
+);
+
+// Sign-in attempts, for rate-limiting password guessing (see src/lib/login-limit.ts).
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    username: varchar("username", { length: 64 }).notNull(),
+    ip: varchar("ip", { length: 64 }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("login_attempts_username_idx").on(table.username, table.createdAt),
+    index("login_attempts_ip_idx").on(table.ip, table.createdAt),
+  ],
+);
 
 export const usersRelations = relations(users, ({ one, many }) => ({
   profiles: many(profiles),
