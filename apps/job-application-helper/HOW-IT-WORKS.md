@@ -347,6 +347,29 @@ with a **Copy** button) and free-text **Notes**. **Save** writes all three
 replaces the cover letter text. Cards on `/applications` show "cover letter"
 / "notes" when those fields are filled in.
 
+## Status history and follow-ups
+
+Every status change is logged in `application_status_events`
+(`src/lib/status-history.ts`): tracking, matching, drafting, the kanban
+(drag or dropdown) and the job page's status dropdown. Moving to the status
+an application already has logs nothing. Migration `0006` backfilled one
+event per existing application (its current status, dated at its last
+update).
+
+- The job page's **Your application** card lists the **History** (status
+  and date, oldest first).
+- Each kanban card shows how long it has been in its current stage ("applied
+  3d ago" / "in this stage 5d ago"); `applied` cards at least
+  `FOLLOW_UP_AFTER_DAYS` (14) old show **follow up**.
+- The dashboard's **Follow up** card lists your applications still in
+  `applied` 14+ days after they got there, oldest first, linking to the job.
+
+## Discarding from the job page
+
+A job that no user tracks has a **Discard this job** button on its page. It
+deletes the job, records a `discarded` dismissal (as **Discard selected**
+does) and returns to `/jobs`. A tracked job can't be discarded there.
+
 ## Job list rows
 
 Each row on `/jobs` shows the title, company, location and age: "posted
@@ -377,6 +400,13 @@ for CV parsing and matching go through `safeJsonParse()`: malformed output is
 reported as a normal Gemini failure instead of crashing the action.
 
 ## Sign-in
+
+Failed sign-ins are logged in `login_attempts` (`src/lib/login-limit.ts`).
+After 5 failures for a username, or 20 from one IP (first
+`x-forwarded-for` address), within 15 minutes, further attempts are refused
+without checking the password and the login page says to wait. A successful
+sign-in clears that username's failures; the cleanup cron deletes attempts
+older than a day. Usernames are compared case-insensitively for this.
 
 Visiting a page while signed out redirects to `/login?callbackUrl=<path>`;
 after signing in you land on that page (only same-site paths are accepted,
@@ -410,9 +440,11 @@ past their period, after which a still-listed posting can come back.
 with **Allow again**, which deletes the row so the posting returns on the
 next sync if it's still listed.
 
-If the `dismissed_jobs` table doesn't exist (migration `0005` not applied),
-every read treats nothing as dismissed and every write is skipped with a
-one-time console warning — syncs and deletes keep working.
+Tables added by a migration that hasn't been applied yet are tolerated
+(`tolerateMissingTable()` in `src/lib/db/tolerant.ts`): reads return empty /
+"not blocked", writes are skipped, with one console warning per table. This
+covers `dismissed_jobs` (0005), `application_status_events` and
+`login_attempts` (0006).
 
 ## Automatic cleanup
 

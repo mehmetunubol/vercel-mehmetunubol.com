@@ -4,6 +4,7 @@ import { compare } from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
+import { clearFailedLogins, clientIp, isLoginBlocked, recordFailedLogin } from "@/lib/login-limit";
 
 // Only this username can manage other users (create/delete/reset password).
 // There's no roles table — this is a personal single-operator tool, so a
@@ -29,22 +30,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         username: { label: "Username", type: "text" },
         password: { label: "Password", type: "password" },
       },
-      authorize: async (credentials) => {
+      authorize: async (credentials, request) => {
         const username = credentials?.username;
         const password = credentials?.password;
         if (typeof username !== "string" || typeof password !== "string") {
           return null;
         }
 
+        // Refuse outright while rate-limited — don't even check the password.
+        const ip = request?.headers ? clientIp(request.headers) : null;
+        if (await isLoginBlocked(username, ip)) return null;
+
         const [user] = await db
           .select()
           .from(users)
           .where(eq(users.username, username))
           .limit(1);
-        if (!user) return null;
-
-        const valid = await compare(password, user.passwordHash);
-        if (!valid) return null;
+        const valid = user ? await compare(password, user.passwordHash) : false;
+        if (!user || !valid) {
+          await recordFailedLogin(username, ip);
+          return null;
+        }
+        await clearFailedLogins(username);
 
         return { id: user.id, name: user.displayName ?? user.username };
       },

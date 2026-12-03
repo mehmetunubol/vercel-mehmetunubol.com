@@ -23,6 +23,9 @@ every change. No rationale/history there by design; this file has that.
   it after (see git history for the pattern).
 
 ## Known open items
+- Migration `0006` (`application_status_events`, `login_attempts`) must be
+  applied with `pnpm db:migrate` for status history, follow-ups and login
+  rate-limiting; the code tolerates the tables being absent until then.
 - Gemini free tier is a **hard 20 requests/day** cap per model (not
   per-minute) — confirmed from a real 429 body's quotaId
   (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Multi-model

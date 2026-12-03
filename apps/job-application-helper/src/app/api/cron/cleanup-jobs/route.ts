@@ -2,6 +2,7 @@ import { and, eq, lt, notExists } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { pruneDismissed, recordDismissed } from "@/lib/dismissed";
+import { pruneLoginAttempts } from "@/lib/login-limit";
 import { applications, jobs, matches } from "@/lib/db/schema";
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -40,6 +41,12 @@ export async function GET(request: Request) {
   // as "new"; old dismissals are pruned so still-live postings can return.
   await recordDismissed(deleted, "expired");
   const prunedDismissals = await pruneDismissed();
+  const prunedLoginAttempts = await pruneLoginAttempts();
 
-  return NextResponse.json({ ok: true, deleted: deleted.length, prunedDismissals });
+  return NextResponse.json({
+    ok: true,
+    deleted: deleted.length,
+    prunedDismissals,
+    prunedLoginAttempts,
+  });
 }

@@ -16,6 +16,7 @@ import {
 } from "@/lib/db/schema";
 import { AppShell } from "@/components/app-shell";
 import { formatTimeAgo } from "@/lib/format";
+import { FOLLOW_UP_AFTER_DAYS, listFollowUps } from "@/lib/status-history";
 
 /** Dot + text color for a sync target — lets a stale target stand out from a fresh one at a glance. */
 function syncFreshness(date: Date | null, paused: boolean): { dot: string; text: string } {
@@ -94,6 +95,8 @@ export default async function DashboardPage() {
     { label: "Matches scored", value: matchCount },
   ];
 
+  const followUps = userId ? await listFollowUps(userId) : [];
+
   const statusCounts = applicationStatusEnum.enumValues
     .map((status) => ({
       status,
@@ -141,6 +144,33 @@ export default async function DashboardPage() {
               </div>
             </Card>
           </Link>
+        ) : null}
+
+        {followUps.length > 0 ? (
+          <Card className="border-amber-500/40">
+            <CardHeader>
+              <CardTitle className="text-base">Follow up</CardTitle>
+              <CardDescription>
+                Applied {FOLLOW_UP_AFTER_DAYS}+ days ago with no status change since.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {followUps.map((item) => (
+                <Link
+                  key={item.applicationId}
+                  href={`/jobs/${item.jobId}`}
+                  className="flex items-center justify-between gap-3 rounded-md border border-border p-2 text-sm transition-colors hover:border-accent/40"
+                >
+                  <span className="min-w-0 truncate">
+                    {item.title} <span className="text-muted">— {item.company}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-amber-500 tabular-nums">
+                    applied {formatTimeAgo(item.appliedAt)}
+                  </span>
+                </Link>
+              ))}
+            </CardContent>
+          </Card>
         ) : null}
 
         <Card>
