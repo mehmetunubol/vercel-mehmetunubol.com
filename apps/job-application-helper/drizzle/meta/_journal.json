@@ -43,6 +43,13 @@
       "when": 1796225453665,
       "tag": "0005_faulty_dexter_bennett",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796308631177,
+      "tag": "0006_chief_wolverine",
+      "breakpoints": true
     }
   ]
 }
