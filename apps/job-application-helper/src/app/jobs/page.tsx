@@ -3,6 +3,7 @@ import { and, desc, eq, getTableColumns, ilike, or, sql } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { qualified } from "@/lib/db/sql";
 import {
   aggregatorSettings,
   applications,
@@ -104,24 +105,24 @@ export default async function JobsPage({
   // you've already tracked.
   const applicationStatusSql = userId
     ? sql<string | null>`(
-        SELECT ${applications.status} FROM ${applications}
-        WHERE ${applications.jobId} = ${jobs.id} AND ${applications.userId} = ${userId}
-        ORDER BY ${applications.updatedAt} DESC LIMIT 1
+        SELECT ${qualified(applications.status)} FROM ${applications}
+        WHERE ${qualified(applications.jobId)} = ${qualified(jobs.id)} AND ${qualified(applications.userId)} = ${userId}
+        ORDER BY ${qualified(applications.updatedAt)} DESC LIMIT 1
       )`
     : sql<string | null>`NULL`;
   const progressedRank = userId
     ? sql<number>`(CASE WHEN EXISTS (
         SELECT 1 FROM ${applications}
-        WHERE ${applications.jobId} = ${jobs.id} AND ${applications.userId} = ${userId}
+        WHERE ${qualified(applications.jobId)} = ${qualified(jobs.id)} AND ${qualified(applications.userId)} = ${userId}
       ) THEN 1 ELSE 0 END)`
     : sql<number>`0`;
   // Your most recent match score for the job, across your profiles.
   const scoreSql = userId
     ? sql<number | null>`(
-        SELECT ${matches.score} FROM ${matches}
-        INNER JOIN ${profiles} ON ${profiles.id} = ${matches.profileId}
-        WHERE ${matches.jobId} = ${jobs.id} AND ${profiles.userId} = ${userId}
-        ORDER BY ${matches.createdAt} DESC LIMIT 1
+        SELECT ${qualified(matches.score)} FROM ${matches}
+        INNER JOIN ${profiles} ON ${qualified(profiles.id)} = ${qualified(matches.profileId)}
+        WHERE ${qualified(matches.jobId)} = ${qualified(jobs.id)} AND ${qualified(profiles.userId)} = ${userId}
+        ORDER BY ${qualified(matches.createdAt)} DESC LIMIT 1
       )`
     : sql<number | null>`NULL`;
   const [countRows, filteredJobs, latestScores] = await Promise.all([
