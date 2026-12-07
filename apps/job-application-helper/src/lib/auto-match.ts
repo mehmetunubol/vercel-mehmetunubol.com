@@ -50,15 +50,19 @@ async function loadContext(userId: string) {
   return { prefs, profile };
 }
 
-/** How many jobs are waiting to be scored for this user (0 without preferences or a profile). */
-export async function countUnscoredJobs(userId: string): Promise<number> {
+export type ScoringStatus =
+  { state: "no-preferences" } | { state: "no-profile" } | { state: "ready"; unscored: number };
+
+/** Whether scoring can run for this user, and how many jobs are waiting. */
+export async function getScoringStatus(userId: string): Promise<ScoringStatus> {
   const { prefs, profile } = await loadContext(userId);
-  if (!prefs || !profile) return 0;
+  if (!prefs) return { state: "no-preferences" };
+  if (!profile) return { state: "no-profile" };
   const [row] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(jobs)
     .where(unscoredWhere(prefs, profile.id));
-  return row?.count ?? 0;
+  return { state: "ready", unscored: row?.count ?? 0 };
 }
 
 /**
