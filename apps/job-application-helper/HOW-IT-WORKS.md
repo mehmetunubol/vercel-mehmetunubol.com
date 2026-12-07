@@ -283,19 +283,32 @@ recent postings. If this ever gets rewritten, keep the filter ahead of any
 
 ## Auto-match against your CV
 
-**Currently disabled** (`MAX_AUTO_MATCHES_PER_RUN = 0` in
-`src/lib/auto-match.ts`) — Gemini's free-tier daily quota (see below) was
-being consumed by automatic matching on every sync before any manual button
-click got a chance at it. `autoMatchNewJobsForUser()` now returns
-immediately (`{matched: 0, skipped: "auto-match disabled"}`) without
-querying the database or calling Gemini. Gemini only runs when you click
-**Match against profile** or **Draft cover letter** on a job's page.
+Jobs are scored in batches: `matchJobsBatch()` (`src/lib/matching.ts`)
+sends `JOBS_PER_REQUEST` (8) postings in one Gemini request — descriptions
+cut to 3500 characters — and gets back a score, up to 4 strengths, up to 4
+gaps and a short summary per job, under the same location rules as a manual
+match. Results are matched back by index; a job the reply skips stays
+unscored.
 
-When enabled, a sync (board, aggregator, paste, or the daily cron) looks at
-jobs that pass your search preferences and don't already have a match score
-for your latest profile, and scores up to the configured cap of them against
-your most recent CV/profile using Gemini, saving the result. Raise
-`MAX_AUTO_MATCHES_PER_RUN` above 0 to turn it back on.
+`autoMatchNewJobsForUser()` (`src/lib/auto-match.ts`) takes the newest jobs
+that pass your search preferences and have no score for your latest profile,
+scores them batch by batch, and saves each score as a `matches` row. A run
+stops at its request cap, at its deadline, when every Gemini model's daily
+quota is used up, or when a batch returns no usable scores. It does nothing
+without search preferences or a profile.
+
+- **Daily**: the `/api/cron/cleanup-jobs` cron (08:00 UTC, an hour after the
+  fetch cron) runs it for every user with preferences, up to
+  `DAILY_RUN_MAX_REQUESTS` (8) requests — 64 jobs — and stops starting
+  batches 250s into the run. Results are in the cron's JSON
+  (`autoMatchResults`: matched, remaining, skipped reason).
+- **Score new jobs** (on `/jobs` and the dashboard, shown while jobs are
+  waiting) runs it now, up to `MANUAL_RUN_MAX_REQUESTS` (3) requests — 24
+  jobs — and reports how many were scored and how many are still waiting.
+- Syncs never score on their own.
+
+The "waiting to be scored" count (`countUnscoredJobs()`) uses the same
+preference filter and no-score condition.
 
 Each Gemini free-tier model is a hard **20 requests per day**
 (confirmed from a real 429 body's `quotaId:
@@ -332,10 +345,21 @@ which picks the active model and passes it into the caller's callback:
   API's own `retryDelay` when given, or a longer backoff than a transient
   503/network error would get otherwise, and does retry the same model.
 
-Scored jobs appear in the **"Recommended for you"** section at the top of
-`/jobs`, sorted by score.
+Scored jobs appear in the **"Recommended for you"** section on `/jobs`,
+sorted by score, with a score badge in the job list, and under **Top
+matches** on the dashboard.
 
 ## The job list on `/jobs`
+
+The page opens with a **Sync & score** card: one row per aggregator with its
+last sync time (amber if never or more than 48h ago), an `auto-sync off`
+label when the cron skips it, and its **Sync** button (which reports
+`Synced N jobs · skipped M remote US/Canada-only.`). **Sync all** syncs every
+aggregator in turn; one failing doesn't stop the others and the failures are
+named in the result. **Score new jobs** appears while jobs are waiting to be
+scored. Auto-sync toggles and tracked boards stay in the collapsible **Manage
+job sources** panel.
+
 
 The filtered list is paginated, 50 per page (`?page=` in the URL). A search
 box (`?q=`, matched against title/company/description) and a platform
@@ -459,8 +483,11 @@ entry rather than adding another), with your application status if tracked.
 Stats: **Jobs in pool** (all jobs in the shared table), **Active
 applications** (yours, excluding `rejected` and `offer`), **Matches scored**
 (yours). A **Pipeline** card lists your application count per status (only
-non-zero statuses) and links to `/applications`. **Sync status** lists every
-board, aggregator and your saved searches with the time since last sync:
+non-zero statuses) and links to `/applications`. **Top matches** lists up to
+8 jobs whose latest score is 60 or more and that aren't in your
+applications, best first. **Sync & score** is the same card as on `/jobs`
+(per-aggregator Sync, Sync all, Score new jobs). **Boards & LinkedIn** lists
+every tracked board and your saved searches with the time since last sync:
 green under 24h, amber under 72h, red otherwise or never. Sources the daily
 cron skips are muted and labelled `paused` (untracked board) or `auto-sync
 off`.
@@ -525,12 +552,14 @@ A second daily cron (`/api/cron/cleanup-jobs`, `0 8 * * *`, an hour after the
 fetch cron) deletes jobs that are:
 
 - older than **7 days** (by `discoveredAt`), **and**
-- never scored (no `matches` row), **and**
+- never scored **40 or more** (no `matches` row with `score >= 40` — unscored
+  jobs and jobs scored as a poor fit both qualify), **and**
 - never carried into an application (no `applications` row).
 
-Deleted jobs are recorded as `expired` dismissals (see above), and expired
-dismissal rows are pruned in the same run. Anything matched or applied-to is kept regardless of age — this only clears
-out stale, untouched postings so the `jobs` table doesn't grow forever. Same
+Their match rows go with them. Deleted jobs are recorded as `expired`
+dismissals (see above), and expired dismissal rows are pruned in the same
+run. Anything scored 40+ or applied-to is kept regardless of age. The same
+run then scores new jobs (see "Auto-match against your CV"). Same
 `CRON_SECRET` protection as the fetch cron.
 
 ## Everyday flow

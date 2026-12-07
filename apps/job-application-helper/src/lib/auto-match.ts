@@ -1,77 +1,135 @@
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { jobs, matches, profiles, searchPreferences } from "@/lib/db/schema";
 import { isGeminiQuotaExhaustedForToday } from "@/lib/gemini";
+import { matchJobsBatch } from "@/lib/matching";
 import { preferenceWhereClause } from "@/lib/preferences";
-import { matchJobToProfile } from "@/lib/matching";
 import { profileDataSchema } from "@/lib/profile-schema";
 
-// Gemini free-tier's actual limit (confirmed from a real 429 body) is a
-// hard 20 requests/day for this model — shared across auto-match, manual
-// match, cover letter drafts, and CV parsing. Automatic matching on every
-// sync burned through that budget before any manual button click got a
-// chance at it. Disabled by setting the per-run cap to 0 — Gemini now only
-// runs when a "Match against profile" / "Draft cover letter" button is
-// clicked. Raise this above 0 to re-enable auto-match.
-const MAX_AUTO_MATCHES_PER_RUN = 0;
+// Gemini's free tier caps requests per model per day (20 each), and that
+// budget is shared with manual matches, cover letters and CV parsing. So
+// auto-match scores JOBS_PER_REQUEST jobs per request and spends at most a
+// fixed number of requests per run, leaving the rest of the day's quota for
+// the buttons.
+export const JOBS_PER_REQUEST = 8;
+export const DAILY_RUN_MAX_REQUESTS = 8;
+export const MANUAL_RUN_MAX_REQUESTS = 3;
 
-export async function autoMatchNewJobsForUser(userId: string) {
-  if (MAX_AUTO_MATCHES_PER_RUN <= 0) return { matched: 0, skipped: "auto-match disabled" };
+export interface AutoMatchResult {
+  matched: number;
+  /** Jobs that pass your preferences and still have no score. */
+  remaining: number;
+  skipped?: string;
+}
 
-  const [prefs] = await db
-    .select()
-    .from(searchPreferences)
-    .where(eq(searchPreferences.userId, userId))
-    .limit(1);
-  if (!prefs) return { matched: 0, skipped: "no search preferences configured" };
+/** Jobs passing the user's preferences that have no score for this profile yet. */
+function unscoredWhere(prefs: Parameters<typeof preferenceWhereClause>[0], profileId: string) {
+  const conditions: SQL[] = [
+    notExists(
+      db
+        .select({ one: sql`1` })
+        .from(matches)
+        .where(and(eq(matches.jobId, jobs.id), eq(matches.profileId, profileId))),
+    ),
+  ];
+  const prefsClause = preferenceWhereClause(prefs);
+  if (prefsClause) conditions.push(prefsClause);
+  return and(...conditions);
+}
 
-  const [profile] = await db
-    .select()
-    .from(profiles)
-    .where(eq(profiles.userId, userId))
-    .orderBy(desc(profiles.createdAt))
-    .limit(1);
-  if (!profile) return { matched: 0, skipped: "no profile" };
+async function loadContext(userId: string) {
+  const [[prefs], [profile]] = await Promise.all([
+    db.select().from(searchPreferences).where(eq(searchPreferences.userId, userId)).limit(1),
+    db
+      .select()
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .orderBy(desc(profiles.createdAt))
+      .limit(1),
+  ]);
+  return { prefs, profile };
+}
 
+/** How many jobs are waiting to be scored for this user (0 without preferences or a profile). */
+export async function countUnscoredJobs(userId: string): Promise<number> {
+  const { prefs, profile } = await loadContext(userId);
+  if (!prefs || !profile) return 0;
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(jobs)
+    .where(unscoredWhere(prefs, profile.id));
+  return row?.count ?? 0;
+}
+
+/**
+ * Scores the newest unscored jobs that pass the user's preferences against
+ * their latest profile, JOBS_PER_REQUEST per Gemini request, for at most
+ * `maxRequests` requests or until `deadlineMs`, and saves the scores.
+ */
+export async function autoMatchNewJobsForUser(
+  userId: string,
+  { maxRequests, deadlineMs }: { maxRequests: number; deadlineMs?: number },
+): Promise<AutoMatchResult> {
+  const { prefs, profile } = await loadContext(userId);
+  if (!prefs) return { matched: 0, remaining: 0, skipped: "no search preferences configured" };
+  if (!profile) return { matched: 0, remaining: 0, skipped: "no profile" };
   const profileData = profileDataSchema.parse(profile.data);
-
-  const alreadyMatched = await db
-    .select({ jobId: matches.jobId })
-    .from(matches)
-    .where(eq(matches.profileId, profile.id));
-  const matchedJobIds = alreadyMatched.map((row) => row.jobId);
-
-  // Filter in SQL (preferences + not-already-matched) before LIMIT, so a
-  // matching job further back in discovery order isn't skipped just because
-  // a smaller unfiltered page was taken first.
-  const conditions = [preferenceWhereClause(prefs), matchedJobIds.length > 0 ? notInArray(jobs.id, matchedJobIds) : undefined].filter(
-    (condition): condition is NonNullable<typeof condition> => condition !== undefined,
-  );
+  const where = unscoredWhere(prefs, profile.id);
 
   const candidates = await db
     .select()
     .from(jobs)
-    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .where(where)
     .orderBy(desc(jobs.discoveredAt))
-    .limit(MAX_AUTO_MATCHES_PER_RUN);
+    .limit(maxRequests * JOBS_PER_REQUEST);
 
-  // withGeminiRetry() throttles every call process-wide (see src/lib/gemini.ts) —
-  // no extra spacing needed here on top of that.
   let matched = 0;
-  for (const job of candidates) {
-    if (await isGeminiQuotaExhaustedForToday()) break; // rest of the batch would just fail too
-
-    const result = await matchJobToProfile(job.title, job.company, job.rawDescription, profileData, job.location);
-    if (result) {
-      await db.insert(matches).values({
-        jobId: job.id,
-        profileId: profile.id,
-        score: result.score,
-        rationale: result.rationale,
-      });
-      matched += 1;
+  let skipped: string | undefined;
+  for (let start = 0; start < candidates.length; start += JOBS_PER_REQUEST) {
+    if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+      skipped = "out of time";
+      break;
     }
+    if (await isGeminiQuotaExhaustedForToday()) {
+      skipped = "Gemini daily quota used up";
+      break;
+    }
+    const batch = candidates.slice(start, start + JOBS_PER_REQUEST);
+    const results = await matchJobsBatch(
+      batch.map((job) => ({
+        title: job.title,
+        company: job.company,
+        location: job.location,
+        description: job.rawDescription,
+      })),
+      profileData,
+    );
+    const rows = batch.flatMap((job, index) => {
+      const result = results[index];
+      return result
+        ? [
+            {
+              jobId: job.id,
+              profileId: profile.id,
+              score: result.score,
+              rationale: result.rationale,
+            },
+          ]
+        : [];
+    });
+    if (rows.length === 0) {
+      // Nothing usable came back (quota, outage, malformed reply) — stop
+      // rather than spend more requests that would likely fail the same way.
+      skipped = "Gemini returned no scores";
+      break;
+    }
+    await db.insert(matches).values(rows);
+    matched += rows.length;
   }
 
-  return { matched, candidatesConsidered: candidates.length };
+  const [remainingRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(jobs)
+    .where(where);
+  return { matched, remaining: remainingRow?.count ?? 0, skipped };
 }
