@@ -70,6 +70,9 @@ export const searchPreferences = pgTable("search_preferences", {
   excludeKeywords: jsonb("exclude_keywords").$type<string[]>().notNull().default([]),
   locations: jsonb("locations").$type<string[]>().notNull().default([]),
   remoteOnly: boolean("remote_only").default(false).notNull(),
+  // Regions a remote job may be restricted to (e.g. "worldwide", "europe").
+  // Empty = any remote job passes.
+  remoteRegions: jsonb("remote_regions").$type<string[]>().notNull().default([]),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 

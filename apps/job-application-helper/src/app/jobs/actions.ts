@@ -6,9 +6,8 @@ import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import type { ActionResult } from "@/components/action-form";
 import { autoMatchNewJobsForUser } from "@/lib/auto-match";
-import { fetchArbeitnowJobs, fetchRemoteOkJobs } from "@/lib/ats/aggregators";
-import { fetchGreenhouseJobs } from "@/lib/ats/greenhouse";
-import { fetchLeverJobs } from "@/lib/ats/lever";
+import { isAggregatorId, isBoardSource } from "@/lib/ats/sources";
+import { fetchBoardJobs, syncAggregatorSource } from "@/lib/ats/sync";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
@@ -18,11 +17,10 @@ import {
   jobSourceEnum,
   linkedinSavedSearches,
   searchPreferences,
-  syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
 import { recordDismissed, restoreDismissed } from "@/lib/dismissed";
-import { recordSyncStatus, removeClosedJobs, upsertJobs } from "@/lib/jobs";
+import { removeClosedJobs, upsertJobs } from "@/lib/jobs";
 import { BlockedError, RateLimitError, runSavedSearch } from "@/lib/linkedin";
 import { preferenceWhereClause } from "@/lib/preferences";
 import {
@@ -52,12 +50,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function fetchBoardJobs(source: "greenhouse" | "lever", boardToken: string, companyName: string) {
-  return source === "greenhouse"
-    ? fetchGreenhouseJobs(boardToken, companyName)
-    : fetchLeverJobs(boardToken, companyName);
-}
-
 export async function addBoard(
   _prevState: ActionResult | null,
   formData: FormData,
@@ -68,8 +60,7 @@ export async function addBoard(
   const source = formData.get("source");
   const boardToken = String(formData.get("boardToken") ?? "").trim();
   const companyName = String(formData.get("companyName") ?? "").trim();
-  if (source !== "greenhouse" && source !== "lever")
-    return { ok: false, message: "Pick Greenhouse or Lever." };
+  if (!isBoardSource(source)) return { ok: false, message: "Pick Greenhouse, Lever or Ashby." };
   if (!boardToken || !companyName)
     return { ok: false, message: "Board token and company name are required." };
 
@@ -118,8 +109,7 @@ export async function syncBoard(
     .where(eq(trackedBoards.id, boardId))
     .limit(1);
   if (!board) return { ok: false, message: "Board not found." };
-  if (board.source !== "greenhouse" && board.source !== "lever")
-    return { ok: false, message: "Unsupported board." };
+  if (!isBoardSource(board.source)) return { ok: false, message: "Unsupported board." };
 
   try {
     const normalized = await fetchBoardJobs(board.source, board.boardToken, board.companyName);
@@ -191,7 +181,7 @@ export async function toggleAggregatorAutoSync(formData: FormData) {
 
   const id = formData.get("id");
   const autoSyncEnabled = formData.get("autoSyncEnabled") === "true";
-  if (typeof id !== "string") return;
+  if (!isAggregatorId(id)) return;
 
   await db
     .insert(aggregatorSettings)
@@ -223,25 +213,10 @@ export async function syncAggregator(
   if (!userId) return { ok: false, message: "Not signed in." };
 
   const source = formData.get("source");
-  if (source !== "remoteok" && source !== "arbeitnow")
-    return { ok: false, message: "Unknown aggregator." };
+  if (!isAggregatorId(source)) return { ok: false, message: "Unknown aggregator." };
 
   try {
-    let normalized;
-    if (source === "remoteok") {
-      normalized = await fetchRemoteOkJobs();
-    } else {
-      const [status] = await db
-        .select()
-        .from(syncStatus)
-        .where(eq(syncStatus.id, "aggregator:arbeitnow"))
-        .limit(1);
-      normalized = await fetchArbeitnowJobs(status?.lastSyncedAt.getTime());
-    }
-    await upsertJobs(normalized);
-    // RemoteOK returns its full current listing; Arbeitnow is incremental.
-    if (source === "remoteok") await removeClosedJobs({ source }, normalized);
-    await recordSyncStatus(`aggregator:${source}`);
+    await syncAggregatorSource(source);
     await autoMatchNewJobsForUser(userId);
   } catch (error) {
     console.error(`Aggregator sync failed for ${source}:`, error);

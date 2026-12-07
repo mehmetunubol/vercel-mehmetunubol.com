@@ -1,4 +1,5 @@
-import { and, eq, ilike, not, or, type SQL } from "drizzle-orm";
+import { and, ilike, inArray, isNull, not, or, type SQL } from "drizzle-orm";
+import { REMOTE_ONLY_SOURCES } from "@/lib/ats/sources";
 import { jobs } from "@/lib/db/schema";
 
 export interface SearchPreferenceFilter {
@@ -6,6 +7,8 @@ export interface SearchPreferenceFilter {
   excludeKeywords: string[];
   locations: string[];
   remoteOnly: boolean;
+  /** Regions a remote job may be restricted to; empty = any remote job. */
+  remoteRegions?: string[];
 }
 
 // Escape SQL LIKE/ILIKE wildcards so a keyword containing "%" or "_" is
@@ -39,15 +42,31 @@ export function preferenceWhereClause(prefs: SearchPreferenceFilter): SQL | unde
   // A job passes the location filter if its location contains one of the
   // listed places, or — with remoteOnly on — if it is remote. "Remote" is
   // detected from the location, the title (e.g. "Engineer (Remote)"), or the
-  // source being remote-only (RemoteOK).
+  // source being remote-only. With remote regions set, a remote job also
+  // needs its location to name one of them, or to name no region at all
+  // (plain "Remote" / empty).
   const locationMatches: SQL[] = prefs.locations.map((location) =>
     ilike(jobs.location, `%${escapeLike(location)}%`),
   );
   if (prefs.remoteOnly) {
-    locationMatches.push(
+    const isRemote = or(
       ilike(jobs.location, "%remote%"),
       ilike(jobs.title, "%remote%"),
-      eq(jobs.source, "remoteok"),
+      inArray(jobs.source, [...REMOTE_ONLY_SOURCES]),
+    )!;
+    const regions = (prefs.remoteRegions ?? []).filter((region) => region.trim());
+    locationMatches.push(
+      regions.length === 0
+        ? isRemote
+        : and(
+            isRemote,
+            or(
+              isNull(jobs.location),
+              ilike(jobs.location, "remote"),
+              ilike(jobs.location, ""),
+              ...regions.map((region) => ilike(jobs.location, `%${escapeLike(region)}%`)),
+            ),
+          )!,
     );
   }
   if (locationMatches.length > 0) {

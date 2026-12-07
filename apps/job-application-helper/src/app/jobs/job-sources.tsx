@@ -1,6 +1,7 @@
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@repo/ui";
 import { ActionForm } from "@/components/action-form";
 import { SubmitButton } from "@/components/submit-button";
+import { AGGREGATOR_IDS, AGGREGATOR_LABELS, BOARD_LABELS, BOARD_SOURCES } from "@/lib/ats/sources";
 import type { linkedinSavedSearches, trackedBoards } from "@/lib/db/schema";
 import {
   addBoard,
@@ -23,8 +24,6 @@ import {
   WORKPLACE_OPTIONS,
   inputClass,
 } from "./options";
-
-const AGGREGATORS = ["remoteok", "arbeitnow"] as const;
 
 /** The collapsible "Manage job sources" panel on /jobs: boards, aggregators, LinkedIn searches, paste a job. */
 export function JobSources({
@@ -56,7 +55,7 @@ export function JobSources({
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Track a Greenhouse or Lever board</CardTitle>
+              <CardTitle className="text-base">Track a company job board</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <ActionForm
@@ -67,8 +66,11 @@ export function JobSources({
                 className="flex flex-wrap gap-2"
               >
                 <select name="source" className={`${inputClass} w-auto`}>
-                  <option value="greenhouse">Greenhouse</option>
-                  <option value="lever">Lever</option>
+                  {BOARD_SOURCES.map((source) => (
+                    <option key={source} value={source}>
+                      {BOARD_LABELS[source]}
+                    </option>
+                  ))}
                 </select>
                 <input
                   name="boardToken"
@@ -83,6 +85,10 @@ export function JobSources({
                   className={`${inputClass} flex-1`}
                 />
               </ActionForm>
+              <p className="text-xs text-muted">
+                The token is the name in the company&apos;s careers URL: boards.greenhouse.io/
+                <b>token</b>, jobs.lever.co/<b>token</b>, jobs.ashbyhq.com/<b>token</b>.
+              </p>
 
               {boards.length > 0 ? (
                 <ul className="space-y-2">
@@ -168,10 +174,10 @@ export function JobSources({
               <CardTitle className="text-base">Aggregators</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {AGGREGATORS.map((id) => (
+              {AGGREGATOR_IDS.map((id) => (
                 <div key={id} className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm capitalize">
-                    {id}{" "}
+                  <span className="text-sm">
+                    {AGGREGATOR_LABELS[id]}{" "}
                     {!isAggregatorAutoSyncOn(id) ? (
                       <Badge variant="default" className="text-muted">
                         auto-sync off

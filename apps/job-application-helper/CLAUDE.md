@@ -23,6 +23,17 @@ every change. No rationale/history there by design; this file has that.
   it after (see git history for the pattern).
 
 ## Known open items
+- Migration `0007` (new `job_source` values `remotive`/`himalayas`/`jobicy`/
+  `ashby`, `search_preferences.remote_regions`) must be applied with
+  `pnpm db:migrate` before the code using it ships: `schema.ts` selects
+  `remote_regions`, so `/jobs` and `/preferences` fail without it.
+- LinkedIn has no public jobs API; `src/lib/linkedin` reads its guest search
+  pages, which LinkedIn throttles/blocks from datacenter IPs (Vercel) —
+  expect intermittent RateLimitError/BlockedError there. The keyless remote
+  boards (Remotive/Himalayas/Jobicy) and Ashby boards were added as
+  steadier sources. Their parsers were written from the documented response
+  shapes and tested on fixtures, not against live responses (the dev
+  sandbox couldn't reach them) — check the first real sync.
 - Gemini free tier is a **hard 20 requests/day** cap per model (not
   per-minute) — confirmed from a real 429 body's quotaId
   (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Multi-model

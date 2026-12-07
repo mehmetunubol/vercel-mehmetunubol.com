@@ -1,18 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { autoMatchNewJobsForUser } from "@/lib/auto-match";
-import { fetchArbeitnowJobs, fetchRemoteOkJobs } from "@/lib/ats/aggregators";
-import { fetchGreenhouseJobs } from "@/lib/ats/greenhouse";
-import { fetchLeverJobs } from "@/lib/ats/lever";
+import { AGGREGATOR_IDS, isBoardSource } from "@/lib/ats/sources";
+import { fetchBoardJobs, syncAggregatorSource } from "@/lib/ats/sync";
 import { db } from "@/lib/db";
 import {
   aggregatorSettings,
   linkedinSavedSearches,
   searchPreferences,
-  syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
-import { recordSyncStatus, removeClosedJobs, upsertJobs } from "@/lib/jobs";
+import { removeClosedJobs, upsertJobs } from "@/lib/jobs";
 import { runSavedSearch } from "@/lib/linkedin";
 
 // Vercel's ceiling for this plan. LinkedIn runs are paced at 2-5s per
@@ -59,10 +57,8 @@ export async function GET(request: Request) {
     .where(and(eq(trackedBoards.active, true), eq(trackedBoards.autoSyncEnabled, true)));
   for (const board of boards) {
     results[`board:${board.companyName}`] = await step(board.companyName, async () => {
-      const normalized =
-        board.source === "greenhouse"
-          ? await fetchGreenhouseJobs(board.boardToken, board.companyName)
-          : await fetchLeverJobs(board.boardToken, board.companyName);
+      if (!isBoardSource(board.source)) throw new Error(`Unsupported board source ${board.source}`);
+      const normalized = await fetchBoardJobs(board.source, board.boardToken, board.companyName);
       const { processed } = await upsertJobs(normalized, board.id);
       await removeClosedJobs({ source: board.source, trackedBoardId: board.id }, normalized);
       await db
@@ -73,29 +69,9 @@ export async function GET(request: Request) {
     });
   }
 
-  if (await isAggregatorAutoSyncEnabled("remoteok")) {
-    results.remoteok = await step("remoteok", async () => {
-      const remoteOkJobs = await fetchRemoteOkJobs();
-      const { processed } = await upsertJobs(remoteOkJobs);
-      await removeClosedJobs({ source: "remoteok" }, remoteOkJobs);
-      await recordSyncStatus("aggregator:remoteok");
-      return processed;
-    });
-  }
-
-  if (await isAggregatorAutoSyncEnabled("arbeitnow")) {
-    results.arbeitnow = await step("arbeitnow", async () => {
-      const [status] = await db
-        .select()
-        .from(syncStatus)
-        .where(eq(syncStatus.id, "aggregator:arbeitnow"))
-        .limit(1);
-      const { processed } = await upsertJobs(
-        await fetchArbeitnowJobs(status?.lastSyncedAt.getTime()),
-      );
-      await recordSyncStatus("aggregator:arbeitnow");
-      return processed;
-    });
+  for (const id of AGGREGATOR_IDS) {
+    if (!(await isAggregatorAutoSyncEnabled(id))) continue;
+    results[id] = await step(id, () => syncAggregatorSource(id));
   }
 
   const linkedinDeadline = startedAt + LINKEDIN_DEADLINE_OFFSET_MS;
