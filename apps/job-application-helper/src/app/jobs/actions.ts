@@ -216,15 +216,23 @@ export async function syncAggregator(
   if (!isAggregatorId(source)) return { ok: false, message: "Unknown aggregator." };
 
   try {
-    await syncAggregatorSource(source);
+    const result = await syncAggregatorSource(source);
     await autoMatchNewJobsForUser(userId);
+    revalidatePath("/jobs");
+    revalidatePath("/dashboard");
+    return {
+      ok: true,
+      message:
+        `Synced ${result.processed} job${result.processed === 1 ? "" : "s"}` +
+        (result.skippedNorthAmericaOnly > 0
+          ? ` · skipped ${result.skippedNorthAmericaOnly} remote US/Canada-only`
+          : "") +
+        ".",
+    };
   } catch (error) {
     console.error(`Aggregator sync failed for ${source}:`, error);
     return { ok: false, message: `Sync failed: ${errorMessage(error)}` };
   }
-  revalidatePath("/jobs");
-  revalidatePath("/dashboard");
-  return { ok: true };
 }
 
 export async function pasteJob(
