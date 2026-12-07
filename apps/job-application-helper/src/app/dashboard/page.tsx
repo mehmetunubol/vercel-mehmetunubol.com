@@ -14,11 +14,9 @@ import {
   syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
-import { scoreNewJobsAction, syncAllAggregators } from "@/app/jobs/actions";
-import { ActionForm } from "@/components/action-form";
-import { AggregatorSyncList } from "@/components/aggregator-sync-list";
+import { SyncScoreCard } from "@/components/sync-score-card";
 import { AppShell } from "@/components/app-shell";
-import { countUnscoredJobs } from "@/lib/auto-match";
+import { getScoringStatus } from "@/lib/auto-match";
 import { formatTimeAgo } from "@/lib/format";
 import { FOLLOW_UP_AFTER_DAYS, listFollowUps } from "@/lib/status-history";
 
@@ -96,10 +94,10 @@ export default async function DashboardPage() {
     { label: "Matches scored", value: matchCount },
   ];
 
-  const [followUps, unscoredCount, topMatchRows] = userId
+  const [followUps, scoring, topMatchRows] = userId
     ? await Promise.all([
         listFollowUps(userId),
-        countUnscoredJobs(userId),
+        getScoringStatus(userId),
         // Latest score per job, for jobs you haven't started an application for.
         db
           .selectDistinctOn([matches.jobId], {
@@ -126,7 +124,7 @@ export default async function DashboardPage() {
           )
           .orderBy(matches.jobId, desc(matches.createdAt)),
       ])
-    : [[], 0, []];
+    : [[], null, []];
   const topMatches = [...topMatchRows].sort((a, b) => b.score - a.score).slice(0, 8);
 
   const statusCounts = applicationStatusEnum.enumValues
@@ -238,37 +236,11 @@ export default async function DashboardPage() {
           </Card>
         ) : null}
 
-        <Card>
-          <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-            <div>
-              <CardTitle className="text-base">Sync & score</CardTitle>
-              <CardDescription>
-                Daily at 07:00 UTC; new matching jobs are scored at 08:00 UTC.
-                {unscoredCount > 0 ? ` ${unscoredCount} waiting to be scored.` : ""}
-              </CardDescription>
-            </div>
-            <div className="flex flex-wrap items-start gap-2">
-              <ActionForm
-                action={syncAllAggregators}
-                submitLabel="Sync all"
-                pendingText="Syncing every source…"
-                size="sm"
-              />
-              {unscoredCount > 0 ? (
-                <ActionForm
-                  action={scoreNewJobsAction}
-                  submitLabel="Score new jobs"
-                  pendingText="Scoring…"
-                  size="sm"
-                  variant="outline"
-                />
-              ) : null}
-            </div>
-          </CardHeader>
-          <CardContent>
-            <AggregatorSyncList lastSynced={aggregatorSyncMap} autoSync={aggregatorAutoSync} />
-          </CardContent>
-        </Card>
+        <SyncScoreCard
+          lastSynced={aggregatorSyncMap}
+          autoSync={aggregatorAutoSync}
+          scoring={scoring}
+        />
 
         <Card>
           <CardHeader>

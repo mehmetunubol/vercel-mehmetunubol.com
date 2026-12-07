@@ -307,8 +307,11 @@ without search preferences or a profile.
   jobs — and reports how many were scored and how many are still waiting.
 - Syncs never score on their own.
 
-The "waiting to be scored" count (`countUnscoredJobs()`) uses the same
-preference filter and no-score condition.
+The **Sync & score** card's scoring line (`getScoringStatus()`) shows one
+of: a link to set search preferences (none saved), a link to add a profile
+(no CV yet), "Every job matching your preferences is scored", or the number
+of jobs waiting with the **Score new jobs** button. The count uses the same
+preference filter and no-score condition as the run.
 
 Each Gemini free-tier model is a hard **20 requests per day**
 (confirmed from a real 429 body's `quotaId:
@@ -356,8 +359,8 @@ last sync time (amber if never or more than 48h ago), an `auto-sync off`
 label when the cron skips it, and its **Sync** button (which reports
 `Synced N jobs · skipped M remote US/Canada-only.`). **Sync all** syncs every
 aggregator in turn; one failing doesn't stop the others and the failures are
-named in the result. **Score new jobs** appears while jobs are waiting to be
-scored. Auto-sync toggles and tracked boards stay in the collapsible **Manage
+named in the result. Below the header, a scoring line shows what's waiting
+to be scored, with **Score new jobs** (see "Auto-match against your CV"). Auto-sync toggles and tracked boards stay in the collapsible **Manage
 job sources** panel.
 
 
