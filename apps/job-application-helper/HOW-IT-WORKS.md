@@ -30,7 +30,8 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
 1. **Tracked boards** (Greenhouse / Lever / Ashby) — you register a specific company's
    job board once, then sync it (manually, or via the daily cron in prod) to
    pull every open posting from that one company.
-2. **Aggregators** (RemoteOK / Arbeitnow / Remotive / Himalayas / Jobicy) —
+2. **Aggregators** (RemoteOK / Arbeitnow / Remotive / Himalayas / Jobicy /
+   HN Who is hiring) —
    broad feeds, no company-specific setup. Syncing pulls whatever is
    currently listed across many companies. The list lives in
    `src/lib/ats/sources.ts`; `syncAggregatorSource()` (`src/lib/ats/sync.ts`)
@@ -46,6 +47,16 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
      stopping once a page holds only jobs older than the last sync.
    - Jobicy (`jobicy.com/api/v2/remote-jobs`): the latest 50 remote jobs.
      Jobicy asks not to be polled more than about once an hour.
+   - HN Who is hiring (`hn.algolia.com/api/v1`): finds the newest "Ask HN:
+     Who is hiring?" story by the `whoishiring` account, then loads that
+     thread and stores every top-level comment as a job (deleted comments
+     skipped). The job links to the comment on news.ycombinator.com. The
+     first line's `Company | Role | Location | REMOTE | …` convention is
+     split into company, title (segments that name a role) and location
+     (place names plus the remote/onsite segment; prefixed `Remote (…)` when
+     it says remote); a post without that header keeps its first line as the
+     title and "Unknown" as the company. Full link targets are appended to
+     the description under "Links:" (HN shortens long link text).
    Rows missing an id, title or link are skipped; unparseable dates are
    stored as empty.
 3. **LinkedIn saved searches** — see the dedicated section below.
@@ -350,6 +361,25 @@ Global CSS in `globals.css` keys off that attribute with a `:has()` selector
 to dim the page and show an indeterminate progress bar at the top — no extra
 state wiring, so it applies to every existing and future form on the page
 automatically.
+
+## How to apply (job page)
+
+A job whose description names e-mail addresses — or a Hacker News post with
+links — shows a **How to apply** card (`extractApplyContacts()` in
+`src/lib/apply-contacts.ts`):
+
+- E-mail addresses, including `name [at] domain [dot] com` / `name(at)…`
+  forms and `name at domain dot com` (a bare "at" counts only with a
+  spelled-out "dot"). Each is a mail link with the subject
+  `Application: <title> at <company>` and, if the application has a cover
+  letter of at most 1800 characters, that letter as the body; a longer
+  letter is left out of the link (copy it from the application card). Your
+  CV is attached by hand in the mail app.
+- Links in the text (up to 6), the ones that look like an application or
+  careers page first; news.ycombinator.com links are left out.
+- **I sent it — mark as applied** sets a tracked application in
+  discovered/matched/drafted/ready to `applied` and records it in the
+  status history. Nothing is sent by the app.
 
 ## Turning a job into a tracked application
 

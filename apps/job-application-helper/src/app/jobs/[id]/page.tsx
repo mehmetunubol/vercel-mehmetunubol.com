@@ -2,6 +2,7 @@ import { Badge, Card, CardContent, CardHeader, CardTitle } from "@repo/ui";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { extractApplyContacts, mailtoHref, mailtoIncludesBody } from "@/lib/apply-contacts";
 import { requireUserId } from "@/lib/auth";
 import { generateCoverLetter } from "@/lib/cover-letter";
 import { db } from "@/lib/db";
@@ -240,6 +241,36 @@ async function saveApplicationDetails(
   return { ok: true };
 }
 
+async function markApplied(
+  _prevState: ActionResult | null,
+  formData: FormData,
+): Promise<ActionResult> {
+  "use server";
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+  const applicationId = formData.get("applicationId");
+  const jobId = formData.get("jobId");
+  if (typeof applicationId !== "string" || typeof jobId !== "string") {
+    return { ok: false, message: "Missing application." };
+  }
+  const updated = await db
+    .update(applications)
+    .set({ status: "applied", updatedAt: new Date() })
+    .where(
+      and(
+        eq(applications.id, applicationId),
+        eq(applications.userId, userId),
+        inArray(applications.status, ["discovered", "matched", "drafted", "ready"]),
+      ),
+    )
+    .returning({ id: applications.id });
+  if (updated.length > 0) await recordStatusEvents([applicationId], "applied");
+  revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/applications");
+  revalidatePath("/dashboard");
+  return { ok: true };
+}
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -284,6 +315,15 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     ? matchRationaleSchema.safeParse(latestMatch.rationale)
     : null;
   const rationale = parsedRationale?.success ? parsedRationale.data : null;
+
+  // Postings without an apply button (Hacker News) say how to apply in the text.
+  const contacts = extractApplyContacts(job.rawDescription);
+  const showApplyCard =
+    contacts.emails.length > 0 || (job.source === "hackernews" && contacts.links.length > 0);
+  const mailSubject = `Application: ${job.title}${job.company !== "Unknown" ? ` at ${job.company}` : ""}`;
+  const coverLetterText = application?.coverLetter ?? null;
+  const canMarkApplied =
+    application && ["discovered", "matched", "drafted", "ready"].includes(application.status);
 
   return (
     <AppShell>
@@ -393,6 +433,69 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
                     ))}
                   </ul>
                 </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {showApplyCard ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">How to apply</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {contacts.emails.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {contacts.emails.map((email) => (
+                      <a
+                        key={email}
+                        href={mailtoHref(email, mailSubject, coverLetterText)}
+                        className="rounded-md border border-border px-2.5 py-1 text-sm transition-colors hover:border-accent/40"
+                      >
+                        ✉ Email {email}
+                      </a>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted">
+                    {!coverLetterText
+                      ? "Opens your mail app with the subject filled in. Draft a cover letter first to have it filled in as the body too."
+                      : mailtoIncludesBody(coverLetterText)
+                        ? "Opens your mail app with the subject and your cover letter filled in."
+                        : "Opens your mail app with the subject filled in — the cover letter is too long for a mail link, so copy it from below."}{" "}
+                    Attach your CV and review before sending.
+                  </p>
+                </div>
+              ) : null}
+              {contacts.links.length > 0 ? (
+                <ul className="space-y-1">
+                  {contacts.links.map((link) => (
+                    <li key={link} className="truncate">
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-accent hover:underline"
+                      >
+                        {link}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {canMarkApplied ? (
+                <ActionForm
+                  action={markApplied}
+                  hiddenFields={{ applicationId: application.id, jobId: job.id }}
+                  submitLabel="I sent it — mark as applied"
+                  pendingText="Saving…"
+                  size="sm"
+                  variant="outline"
+                />
+              ) : !application ? (
+                <p className="text-xs text-muted">
+                  Track it or draft a cover letter to follow the application here.
+                </p>
               ) : null}
             </CardContent>
           </Card>
