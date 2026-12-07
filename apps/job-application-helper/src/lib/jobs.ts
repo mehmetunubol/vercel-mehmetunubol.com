@@ -1,4 +1,4 @@
-import { and, eq, notExists, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, notExists, notInArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { dismissKey, findDismissedKeys } from "@/lib/dismissed";
 import { applications, jobs, syncStatus, type jobSourceEnum } from "@/lib/db/schema";
@@ -111,4 +111,27 @@ export async function removeClosedJobs(
     )
     .returning({ id: jobs.id });
   return { removed: removed.length };
+}
+
+/**
+ * Deletes the given postings of one source unless someone tracks them in
+ * applications. For postings a sync decided not to keep (e.g. remote jobs
+ * limited to North America) that were stored before.
+ */
+export async function removeUntrackedJobs(
+  source: NormalizedJob["source"],
+  externalIds: string[],
+): Promise<number> {
+  if (externalIds.length === 0) return 0;
+  const removed = await db
+    .delete(jobs)
+    .where(
+      and(
+        eq(jobs.source, source),
+        inArray(jobs.externalId, [...new Set(externalIds)]),
+        notExists(db.select().from(applications).where(eq(applications.jobId, jobs.id))),
+      ),
+    )
+    .returning({ id: jobs.id });
+  return removed.length;
 }

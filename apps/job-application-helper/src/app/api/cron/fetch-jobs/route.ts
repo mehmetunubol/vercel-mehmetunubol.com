@@ -28,7 +28,11 @@ async function isAggregatorAutoSyncEnabled(id: string): Promise<boolean> {
   return setting?.autoSyncEnabled ?? true; // no row yet = default on
 }
 
-type StepResult = number | { error: string } | { processed: number; incomplete: true };
+type StepResult =
+  | number
+  | { error: string }
+  | { processed: number; incomplete: true }
+  | { processed: number; skippedNorthAmericaOnly: number };
 
 /** Runs one sync target, turning a throw into an error entry so the rest of the run continues. */
 async function step(label: string, fn: () => Promise<StepResult>): Promise<StepResult> {

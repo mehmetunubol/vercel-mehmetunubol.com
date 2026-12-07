@@ -59,6 +59,21 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
      the description under "Links:" (HN shortens long link text).
    Rows missing an id, title or link are skipped; unparseable dates are
    stored as empty.
+   Every aggregator sync skips **remote postings limited to the US or
+   Canada** (`isNorthAmericaOnlyRemote()`, `src/lib/region-lock.ts`) and
+   deletes any such posting stored earlier, unless it has an `applications`
+   row. A posting counts as remote by its source (RemoteOK, Remotive,
+   Himalayas, Jobicy) or "remote" in its location or title; it counts as
+   limited when its location, title or the first 4000 characters of its
+   description say e.g. "Remote (US)", "US only", "US-based", "Canada only",
+   "Remote within North America", "must be based in the US", "authorized to
+   work in the United States", "US citizenship", "green card" or "security
+   clearance". Only uppercase "US"/"U.S."/"USA" counts as the country. It is
+   kept anyway when its location/title/first line, or the text within 150
+   characters of the restriction, names somewhere else (worldwide, anywhere,
+   global, Europe, EU, EMEA, UK, Turkey, LATAM, APAC, …). Non-remote postings
+   and tracked boards aren't filtered. The Sync button reports how many were
+   skipped; the cron reports it as `skippedNorthAmericaOnly`.
 3. **LinkedIn saved searches** — see the dedicated section below.
 4. **Paste a job** — you paste in a posting by hand (for job boards with no
    API, or a one-off you found on LinkedIn).
