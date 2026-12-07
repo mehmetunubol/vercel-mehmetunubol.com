@@ -34,9 +34,11 @@ every change. No rationale/history there by design; this file has that.
   per-minute) — confirmed from a real 429 body's quotaId
   (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`). Multi-model
   fallback (`GEMINI_MODELS` env var) is built — see HOW-IT-WORKS.md.
-- Auto-match is currently **disabled** (`MAX_AUTO_MATCHES_PER_RUN = 0` in
-  `src/lib/auto-match.ts`) — Gemini only fires on manual button clicks
-  (Match against profile / Draft cover letter) until re-enabled.
+- Auto-match runs **batched** (8 jobs per Gemini request) from the 08:00
+  cleanup cron (8 requests max) and the Score new jobs button (3 max), so
+  it fits the free tier while leaving quota for manual matches and cover
+  letters. Syncs don't score. Batch output quality vs single-job matching
+  hasn't been compared on real data.
 - **Cross-provider fallback** (requested, not built): only Gemini models
   are supported today (`GEMINI_MODELS` switches within the Gemini family).
   Adding another free-tier provider (e.g. Groq, OpenRouter free models,

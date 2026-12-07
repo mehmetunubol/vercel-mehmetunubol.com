@@ -13,15 +13,25 @@ import {
   matches,
   profiles,
   searchPreferences,
+  syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
 import { DISMISS_RETENTION_DAYS, listRecentlyDiscarded } from "@/lib/dismissed";
 import { formatTimeAgo } from "@/lib/format";
 import { escapeLike, preferenceWhereClause } from "@/lib/preferences";
+import { ActionForm } from "@/components/action-form";
+import { AggregatorSyncList } from "@/components/aggregator-sync-list";
 import { AppShell } from "@/components/app-shell";
+import { countUnscoredJobs } from "@/lib/auto-match";
 import { SelectAllCheckbox } from "@/components/select-all-checkbox";
 import { SubmitButton } from "@/components/submit-button";
-import { clearUnmatchedJobs, discardSelectedJobs, restoreDismissedJob } from "./actions";
+import {
+  clearUnmatchedJobs,
+  discardSelectedJobs,
+  restoreDismissedJob,
+  scoreNewJobsAction,
+  syncAllAggregators,
+} from "./actions";
 import { JobSources } from "./job-sources";
 import { inputClass } from "./options";
 
@@ -52,6 +62,8 @@ export default async function JobsPage({
     [prefs],
     [latestProfile],
     recentlyDiscarded,
+    syncRows,
+    unscoredCount,
   ] = await Promise.all([
     db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
     userId
@@ -74,10 +86,13 @@ export default async function JobsPage({
           .limit(1)
       : Promise.resolve([]),
     listRecentlyDiscarded(),
+    db.select().from(syncStatus),
+    userId ? countUnscoredJobs(userId) : Promise.resolve(0),
   ]);
   const aggregatorAutoSync = new Map(
     aggregatorSettingsRows.map((row) => [row.id, row.autoSyncEnabled]),
   );
+  const lastSynced = new Map(syncRows.map((row) => [row.id, row.lastSyncedAt]));
 
   // Filter in SQL before LIMIT — filtering in JS after truncating to a page
   // of recent rows would silently miss matches outside that page.
@@ -188,6 +203,43 @@ export default async function JobsPage({
             Search preferences →
           </Link>
         </div>
+
+        <Card>
+          <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+            <div>
+              <CardTitle className="text-base">Sync & score</CardTitle>
+              <p className="mt-1 text-xs text-muted">
+                Every source syncs daily at 07:00 UTC, and new jobs matching your preferences are
+                scored at 08:00 UTC.{" "}
+                {unscoredCount > 0
+                  ? `${unscoredCount} job${unscoredCount === 1 ? "" : "s"} waiting to be scored.`
+                  : latestProfile && prefs
+                    ? "Everything matching your preferences is scored."
+                    : null}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-start gap-2">
+              <ActionForm
+                action={syncAllAggregators}
+                submitLabel="Sync all"
+                pendingText="Syncing every source…"
+                size="sm"
+              />
+              {unscoredCount > 0 ? (
+                <ActionForm
+                  action={scoreNewJobsAction}
+                  submitLabel="Score new jobs"
+                  pendingText="Scoring…"
+                  size="sm"
+                  variant="outline"
+                />
+              ) : null}
+            </div>
+          </CardHeader>
+          <CardContent>
+            <AggregatorSyncList lastSynced={lastSynced} autoSync={aggregatorAutoSync} />
+          </CardContent>
+        </Card>
 
         {recommended.length > 0 && (
           <Card>
