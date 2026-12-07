@@ -34,6 +34,10 @@ export const jobSourceEnum = pgEnum("job_source", [
   "arbeitnow",
   "manual",
   "linkedin",
+  "remotive",
+  "himalayas",
+  "jobicy",
+  "ashby",
 ]);
 
 export const users = pgTable("users", {
