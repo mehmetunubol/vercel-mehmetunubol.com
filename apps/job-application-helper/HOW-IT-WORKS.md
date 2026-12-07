@@ -27,18 +27,27 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
 
 ## The four ways jobs get into the database
 
-1. **Tracked boards** (Greenhouse / Lever) — you register a specific company's
+1. **Tracked boards** (Greenhouse / Lever / Ashby) — you register a specific company's
    job board once, then sync it (manually, or via the daily cron in prod) to
    pull every open posting from that one company.
-2. **Aggregators** (RemoteOK / Arbeitnow) — broad feeds, no company-specific
-   setup. Syncing pulls whatever is currently listed across many companies.
-   RemoteOK returns its full current listing each sync (~100 jobs, no
-   pagination). Arbeitnow paginates (~175 jobs/page); `fetchArbeitnowJobs()`
-   follows `links.next` up to 10 pages, optionally stopping once results are
-   older than a `sinceMs` cutoff (results are ordered newest-first). Both the
-   manual Sync button and the daily cron pass the stored `lastSyncedAt` for
-   `aggregator:arbeitnow` (`sync_status` table) as that cutoff, so only jobs
-   posted since the last sync are fetched.
+2. **Aggregators** (RemoteOK / Arbeitnow / Remotive / Himalayas / Jobicy) —
+   broad feeds, no company-specific setup. Syncing pulls whatever is
+   currently listed across many companies. The list lives in
+   `src/lib/ats/sources.ts`; `syncAggregatorSource()` (`src/lib/ats/sync.ts`)
+   runs one for both the Sync button and the daily cron, passing the stored
+   `lastSyncedAt` for `aggregator:<id>` (`sync_status` table) to sources
+   that fetch incrementally.
+   - RemoteOK: full current listing each sync (~100 jobs, no pagination).
+   - Arbeitnow: paginates (~175 jobs/page); follows `links.next` up to 10
+     pages, stopping once results are older than the last sync.
+   - Remotive (`remotive.com/api/remote-jobs`): every current remote job,
+     one request. Remotive asks to be called only a few times a day.
+   - Himalayas (`himalayas.app/jobs/api`): 20 jobs per page, up to 10 pages,
+     stopping once a page holds only jobs older than the last sync.
+   - Jobicy (`jobicy.com/api/v2/remote-jobs`): the latest 50 remote jobs.
+     Jobicy asks not to be polled more than about once an hour.
+   Rows missing an id, title or link are skipped; unparseable dates are
+   stored as empty.
 3. **LinkedIn saved searches** — see the dedicated section below.
 4. **Paste a job** — you paste in a posting by hand (for job boards with no
    API, or a one-off you found on LinkedIn).
@@ -58,17 +67,23 @@ Dismissed jobs are skipped: `upsertJobs()` drops any `(source, externalId)`
 present in the `dismissed_jobs` table (see "Dismissed jobs" below), and
 LinkedIn runs skip dismissed job ids before fetching their descriptions.
 
-Locations: every RemoteOK job, and every Arbeitnow job flagged `remote`, is
-stored with "Remote" in its location (`Remote`, or `Remote (<region>)`).
+Locations: every job from a remote-only board (RemoteOK, Remotive, Himalayas,
+Jobicy), every Arbeitnow job flagged `remote`, and every Ashby job marked
+remote is stored with "Remote" in its location (`Remote`, or
+`Remote (<region>)`). The region is the board's own text — Remotive's
+candidate location, Himalayas' country restrictions (none listed =
+`Remote (Worldwide)`), Jobicy's job geo.
 
 ## Adding a tracked board
 
-Go to `/jobs` → "Track a Greenhouse or Lever board":
+Go to `/jobs` → "Track a company job board":
 
 - **Board token / site slug** — the company identifier in that ATS's public
   URL, not a secret:
   - Greenhouse: `https://job-boards.greenhouse.io/<TOKEN>` → the `<TOKEN>` part
   - Lever: `https://jobs.lever.co/<TOKEN>` → the `<TOKEN>` part
+  - Ashby: `https://jobs.ashbyhq.com/<TOKEN>` → the `<TOKEN>` part. Postings
+    marked unlisted are skipped; remote postings get `Remote (<locations>)`.
   - Find it by visiting the company's careers page and checking which ATS
     they use (often linked at the bottom, or visible in the page URL if they
     embed the board directly).
@@ -173,7 +188,7 @@ choice at any larger scale.
 ## What "automatic" actually means
 
 - **Locally (`pnpm dev`)**: nothing is automatic. You click Sync on a board,
-  Sync RemoteOK / Sync Arbeitnow, or Run on a saved search, whenever you want
+  Sync on an aggregator, or Run on a saved search, whenever you want
   fresh postings.
 - **In production (Vercel)**: `vercel.json` defines a daily cron
   (`0 7 * * *`, once a day — Vercel's Hobby plan caps cron frequency) that
@@ -193,7 +208,7 @@ runnable at all:
 - **Boards**: **Untrack** disables both manual Sync and the cron for that
   board. While tracked, **Disable auto-sync** / **Enable auto-sync** controls
   only whether the cron includes it — manual Sync keeps working either way.
-- **Aggregators**: each of RemoteOK/Arbeitnow has its own **Disable
+- **Aggregators**: each aggregator has its own **Disable
   auto-sync** / **Enable auto-sync** toggle (`aggregator_settings` table,
   defaults to enabled). Manual Sync buttons ignore this toggle.
 - **LinkedIn saved searches**: the same **Disable auto-sync** / **Enable
@@ -218,8 +233,16 @@ everything that's already in the database:
   strings. Leave empty to allow any location.
 - **Remote jobs** (`remote_only` column) — if on, remote jobs also pass the
   location filter: a job counts as remote if its location or title contains
-  "remote", or its source is RemoteOK. With no locations listed this means
-  remote jobs only; with locations, those places plus remote jobs anywhere.
+  "remote", or its source is a remote-only board (RemoteOK, Remotive,
+  Himalayas, Jobicy). With no locations listed this means remote jobs only;
+  with locations, those places plus remote jobs.
+- **Remote regions** (`remote_regions` column, used only with Remote jobs on)
+  — when set, a remote job passes only if its location contains one of
+  these strings, or names no region at all (empty or exactly "Remote"). So
+  `Remote (USA)` is hidden unless "USA" is listed. It matches location text,
+  so countries have to be listed too (Himalayas names countries, e.g.
+  `Remote (Germany, Turkey)`). Empty = every remote job passes. **Clear all
+  non-matching jobs** applies this filter too.
 
 No preferences configured yet → nothing is filtered, and no auto-match runs
 either (see below) — configure it once on `/preferences` to turn both on.
@@ -419,13 +442,13 @@ otherwise `/dashboard`).
 
 ## Closed postings
 
-Greenhouse/Lever boards and RemoteOK return their complete current listing
-on every sync. After each such sync (manual or cron), `removeClosedJobs()`
-deletes that board's (or RemoteOK's) stored jobs that are no longer in the
+Greenhouse/Lever/Ashby boards and RemoteOK return their complete current
+listing on every sync. After each such sync (manual or cron),
+`removeClosedJobs()` deletes that board's (or RemoteOK's) stored jobs that are no longer in the
 listing — except jobs that have an `applications` row, which are kept. Their
 match scores are deleted with them. A fetch that returns zero jobs removes
-nothing. Arbeitnow and LinkedIn fetch incrementally, so their jobs are only
-removed by the cleanup cron.
+nothing. Arbeitnow, Remotive, Himalayas, Jobicy and LinkedIn are not treated
+as full listings, so their jobs are only removed by the cleanup cron.
 
 ## Dismissed jobs
 

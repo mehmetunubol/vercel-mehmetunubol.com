@@ -2,6 +2,7 @@ import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from
 import { desc, eq, sql } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
+import { AGGREGATOR_IDS, AGGREGATOR_LABELS } from "@/lib/ats/sources";
 import { db } from "@/lib/db";
 import {
   aggregatorSettings,
@@ -73,8 +74,8 @@ export default async function DashboardPage() {
       lastSyncedAt: board.lastFetchedAt,
       inactive: !board.active ? "paused" : !board.autoSyncEnabled ? "auto-sync off" : null,
     })),
-    ...(["remoteok", "arbeitnow"] as const).map((id) => ({
-      label: id === "remoteok" ? "RemoteOK" : "Arbeitnow",
+    ...AGGREGATOR_IDS.map((id) => ({
+      label: AGGREGATOR_LABELS[id],
       lastSyncedAt: aggregatorSyncMap.get(`aggregator:${id}`) ?? null,
       inactive: (aggregatorAutoSync.get(id) ?? true) ? null : "auto-sync off",
     })),

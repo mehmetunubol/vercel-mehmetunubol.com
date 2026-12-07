@@ -30,13 +30,21 @@ async function savePreferences(
   const excludeKeywords = parseList(formData.get("excludeKeywords"));
   const locations = parseList(formData.get("locations"));
   const remoteOnly = formData.get("remoteOnly") === "on";
+  const remoteRegions = parseList(formData.get("remoteRegions"));
 
   await db
     .insert(searchPreferences)
-    .values({ userId, keywords, excludeKeywords, locations, remoteOnly })
+    .values({ userId, keywords, excludeKeywords, locations, remoteOnly, remoteRegions })
     .onConflictDoUpdate({
       target: searchPreferences.userId,
-      set: { keywords, excludeKeywords, locations, remoteOnly, updatedAt: new Date() },
+      set: {
+        keywords,
+        excludeKeywords,
+        locations,
+        remoteOnly,
+        remoteRegions,
+        updatedAt: new Date(),
+      },
     });
 
   revalidatePath("/preferences");
@@ -125,6 +133,22 @@ export default async function PreferencesPage() {
                   anywhere)
                 </span>
               </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-sm font-medium">Remote regions</span>
+                <span className="block text-xs text-muted">
+                  Comma-separated. Remote jobs restricted to a region must name one of these in
+                  their location (e.g. &ldquo;Remote (USA)&rdquo; is hidden unless you list USA).
+                  Remote jobs with no stated region always show. Leave empty to allow every remote
+                  job. Matches the location text, so list countries too (e.g. Germany).
+                </span>
+                <input
+                  name="remoteRegions"
+                  defaultValue={prefs?.remoteRegions.join(", ") ?? ""}
+                  placeholder="e.g. worldwide, anywhere, europe, emea, turkey"
+                  className={inputClass}
+                />
+              </label>
             </ActionForm>
           </CardContent>
         </Card>
@@ -150,6 +174,13 @@ export default async function PreferencesPage() {
               </Badge>
             ))}
             {prefs.remoteOnly ? <Badge variant="default">remote</Badge> : null}
+            {prefs.remoteOnly
+              ? prefs.remoteRegions.map((region) => (
+                  <Badge key={`r-${region}`} variant="outline">
+                    remote: {region}
+                  </Badge>
+                ))
+              : null}
           </div>
         ) : null}
       </div>

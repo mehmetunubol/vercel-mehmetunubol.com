@@ -8,7 +8,7 @@ const features = [
   {
     title: "Pull from everywhere",
     description:
-      "Track Greenhouse and Lever boards by company, or sync RemoteOK and Arbeitnow — every posting lands in one list.",
+      "Track Greenhouse, Lever and Ashby boards by company, or sync remote-job boards (RemoteOK, Remotive, Himalayas, Jobicy) and Arbeitnow — every posting lands in one list.",
   },
   {
     title: "Filtered by your list",
