@@ -1,7 +1,14 @@
 // Single list of the job sources the app can sync — used by the Sync
 // buttons, the daily cron, the sources panel and the dashboard.
 
-export const AGGREGATOR_IDS = ["remoteok", "arbeitnow", "remotive", "himalayas", "jobicy"] as const;
+export const AGGREGATOR_IDS = [
+  "remoteok",
+  "arbeitnow",
+  "remotive",
+  "himalayas",
+  "jobicy",
+  "hackernews",
+] as const;
 export type AggregatorId = (typeof AGGREGATOR_IDS)[number];
 
 export const AGGREGATOR_LABELS: Record<AggregatorId, string> = {
@@ -10,6 +17,7 @@ export const AGGREGATOR_LABELS: Record<AggregatorId, string> = {
   remotive: "Remotive",
   himalayas: "Himalayas",
   jobicy: "Jobicy",
+  hackernews: "HN Who is hiring",
 };
 
 export function isAggregatorId(value: unknown): value is AggregatorId {

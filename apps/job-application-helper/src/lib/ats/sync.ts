@@ -5,6 +5,7 @@ import { recordSyncStatus, removeClosedJobs, upsertJobs, type NormalizedJob } fr
 import { fetchArbeitnowJobs, fetchRemoteOkJobs } from "./aggregators";
 import { fetchAshbyJobs } from "./ashby";
 import { fetchGreenhouseJobs } from "./greenhouse";
+import { fetchHackerNewsHiringJobs } from "./hackernews";
 import { fetchLeverJobs } from "./lever";
 import { fetchHimalayasJobs, fetchJobicyJobs, fetchRemotiveJobs } from "./remote-boards";
 import type { AggregatorId, BoardSource } from "./sources";
@@ -22,6 +23,8 @@ const AGGREGATORS: Record<AggregatorId, AggregatorFetcher> = {
   remotive: { fetch: () => fetchRemotiveJobs(), fullListing: false },
   himalayas: { fetch: (sinceMs) => fetchHimalayasJobs(sinceMs), fullListing: false },
   jobicy: { fetch: () => fetchJobicyJobs(), fullListing: false },
+  // Only the current month's thread; untouched posts age out via the cleanup cron.
+  hackernews: { fetch: () => fetchHackerNewsHiringJobs(), fullListing: false },
 };
 
 /** Fetches one aggregator, saves its jobs, closes removed ones, and records the sync time. */
