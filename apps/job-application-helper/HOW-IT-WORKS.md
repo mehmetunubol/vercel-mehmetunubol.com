@@ -376,11 +376,14 @@ one click. Both bulk-delete actions skip any job that already has an
 that also deletes jobs you are tracking (and your applications for them),
 but never jobs another user is tracking.
 
-Any job with an `applications` row — any status, including `discovered`,
-matching the "Tracked — &lt;status&gt;" badge on the job detail page — gets
-an "In application — &lt;status&gt;" tag here too, is shown dimmed, and sorts
-to the end of the list. This is computed in SQL so it holds across pages,
-not just within one page.
+Jobs you've applied to — your application is `applied`, `interviewing`,
+`rejected` or `offer` — are left out of the list, its count, and
+"Recommended for you"; they're on `/applications`. **Show applied jobs**
+(next to the count, `?applied=1`, kept by search and paging) brings them
+back; **Hide applied jobs** removes them again. Any job shown that has an
+`applications` row gets its status as a badge, is shown dimmed, and sorts
+to the end of the list. All of this is computed in SQL so it holds across
+pages, not just within one page.
 
 ## Errors on `/jobs`
 
