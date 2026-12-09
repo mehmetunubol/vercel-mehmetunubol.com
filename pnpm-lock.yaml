@@ -20,6 +20,9 @@ importers:
 
   apps/accounting-checklist:
     dependencies:
+      '@google/genai':
+        specifier: ^2.13.0
+        version: 2.13.0
       '@repo/ui':
         specifier: workspace:*
         version: link:../../packages/ui

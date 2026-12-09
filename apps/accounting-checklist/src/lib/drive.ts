@@ -241,6 +241,30 @@ export async function trashFile(accessToken: string, fileId: string): Promise<vo
   await driveClient(accessToken).files.update({ fileId, requestBody: { trashed: true } });
 }
 
+// Creates or replaces a text file (CSV, JSON) by name in a folder — same
+// name each time, so re-running a month's analysis updates it in place.
+export async function upsertTextFile(
+  accessToken: string,
+  folderId: string,
+  name: string,
+  mimeType: string,
+  content: string,
+): Promise<{ id: string; webViewLink: string }> {
+  const drive = driveClient(accessToken);
+  const fileId = await findFile(drive, name, folderId);
+  const media = { mimeType, body: Readable.from([content]) };
+  const res = fileId
+    ? await drive.files.update({ fileId, media, fields: "id, webViewLink" })
+    : await drive.files.create({ requestBody: { name, parents: [folderId] }, media, fields: "id, webViewLink" });
+  if (!res.data.id || !res.data.webViewLink) throw new Error(`Failed to save "${name}" to Drive`);
+  return { id: res.data.id, webViewLink: res.data.webViewLink };
+}
+
+export async function readJsonFileById(accessToken: string, fileId: string): Promise<unknown> {
+  const res = await driveClient(accessToken).files.get({ fileId, alt: "media" }, { responseType: "json" });
+  return res.data;
+}
+
 export async function uploadFile(
   accessToken: string,
   monthFolderId: string,
