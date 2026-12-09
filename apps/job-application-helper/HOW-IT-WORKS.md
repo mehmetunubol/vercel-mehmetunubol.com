@@ -404,6 +404,22 @@ to dim the page and show an indeterminate progress bar at the top — no extra
 state wiring, so it applies to every existing and future form on the page
 automatically.
 
+## Status bar (job page)
+
+Right under the job's title (when you have a profile), a status bar shows:
+
+- **✓ Mark as applied** while the job isn't tracked or its application is
+  still `discovered`/`matched`/`drafted`/`ready`; otherwise a badge with the
+  current status.
+- A **Status** dropdown that saves as soon as a status is picked.
+- Your latest match score, if any.
+
+Both use `setApplicationStatus()`: it updates your application's status
+(recording the change in the status history when it differs), or — when the
+job isn't tracked yet — creates the application against your latest profile
+(linked to your latest match for it, if any) with the chosen status and
+records that.
+
 ## How to apply (job page)
 
 A job whose description names e-mail addresses — or a Hacker News post with
@@ -419,9 +435,8 @@ links — shows a **How to apply** card (`extractApplyContacts()` in
   CV is attached by hand in the mail app.
 - Links in the text (up to 6), the ones that look like an application or
   careers page first; news.ycombinator.com links are left out.
-- **I sent it — mark as applied** sets a tracked application in
-  discovered/matched/drafted/ready to `applied` and records it in the
-  status history. Nothing is sent by the app.
+- **I sent it — mark as applied** does the same as the status bar's
+  **Mark as applied** (below). Nothing is sent by the app.
 
 ## Turning a job into a tracked application
 

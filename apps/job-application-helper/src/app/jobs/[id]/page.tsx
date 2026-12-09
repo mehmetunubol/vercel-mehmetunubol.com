@@ -16,6 +16,7 @@ import { discardJobAction } from "../actions";
 import { AppShell } from "@/components/app-shell";
 import { ActionForm, type ActionResult } from "@/components/action-form";
 import { CopyButton } from "@/components/copy-button";
+import { StatusSelect } from "@/components/status-select";
 
 async function geminiFailureMessage(): Promise<string> {
   return (await isGeminiQuotaExhaustedForToday())
@@ -241,31 +242,70 @@ async function saveApplicationDetails(
   return { ok: true };
 }
 
-async function markApplied(
+/**
+ * Sets the job's application status, creating the application (against your
+ * latest profile) when the job isn't tracked yet. Records the change in the
+ * status history.
+ */
+async function setApplicationStatus(
   _prevState: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
   "use server";
   const userId = await requireUserId();
   if (!userId) return { ok: false, message: "Not signed in." };
-  const applicationId = formData.get("applicationId");
   const jobId = formData.get("jobId");
-  if (typeof applicationId !== "string" || typeof jobId !== "string") {
-    return { ok: false, message: "Missing application." };
+  const status = formData.get("status");
+  if (typeof jobId !== "string") return { ok: false, message: "Missing job." };
+  const statuses = applicationStatusEnum.enumValues as readonly string[];
+  if (typeof status !== "string" || !statuses.includes(status)) {
+    return { ok: false, message: "Unknown status." };
   }
-  const updated = await db
-    .update(applications)
-    .set({ status: "applied", updatedAt: new Date() })
-    .where(
-      and(
-        eq(applications.id, applicationId),
-        eq(applications.userId, userId),
-        inArray(applications.status, ["discovered", "matched", "drafted", "ready"]),
-      ),
-    )
-    .returning({ id: applications.id });
-  if (updated.length > 0) await recordStatusEvents([applicationId], "applied");
+  const nextStatus = status as (typeof applicationStatusEnum.enumValues)[number];
+
+  const [existing] = await db
+    .select({ id: applications.id, status: applications.status })
+    .from(applications)
+    .where(and(eq(applications.jobId, jobId), eq(applications.userId, userId)))
+    .limit(1);
+
+  if (existing) {
+    if (existing.status !== nextStatus) {
+      await db
+        .update(applications)
+        .set({ status: nextStatus, updatedAt: new Date() })
+        .where(and(eq(applications.id, existing.id), eq(applications.userId, userId)));
+      await recordStatusEvents([existing.id], nextStatus);
+    }
+  } else {
+    const [profile] = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .orderBy(desc(profiles.createdAt))
+      .limit(1);
+    if (!profile) return { ok: false, message: "Add a profile (CV) first to track applications." };
+    const [latestMatch] = await db
+      .select({ id: matches.id })
+      .from(matches)
+      .where(and(eq(matches.jobId, jobId), eq(matches.profileId, profile.id)))
+      .orderBy(desc(matches.createdAt))
+      .limit(1);
+    const [created] = await db
+      .insert(applications)
+      .values({
+        userId,
+        jobId,
+        profileId: profile.id,
+        matchId: latestMatch?.id,
+        status: nextStatus,
+      })
+      .returning({ id: applications.id });
+    if (created) await recordStatusEvents([created.id], nextStatus);
+  }
+
   revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/jobs");
   revalidatePath("/applications");
   revalidatePath("/dashboard");
   return { ok: true };
@@ -322,8 +362,9 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
     contacts.emails.length > 0 || (job.source === "hackernews" && contacts.links.length > 0);
   const mailSubject = `Application: ${job.title}${job.company !== "Unknown" ? ` at ${job.company}` : ""}`;
   const coverLetterText = application?.coverLetter ?? null;
+  // Not tracked yet, or tracked but not sent: "Mark as applied" is the next step.
   const canMarkApplied =
-    application && ["discovered", "matched", "drafted", "ready"].includes(application.status);
+    !application || ["discovered", "matched", "drafted", "ready"].includes(application.status);
 
   return (
     <AppShell>
@@ -348,6 +389,39 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             </a>
           ) : null}
         </div>
+
+        {latestProfile ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-accent/5 p-3">
+            {canMarkApplied ? (
+              <ActionForm
+                action={setApplicationStatus}
+                hiddenFields={{ jobId: job.id, status: "applied" }}
+                submitLabel="✓ Mark as applied"
+                pendingText="Saving…"
+                size="sm"
+              />
+            ) : (
+              <Badge variant="accent" className="capitalize">
+                {application?.status}
+              </Badge>
+            )}
+            <StatusSelect
+              action={setApplicationStatus}
+              hiddenFields={{ jobId: job.id }}
+              statuses={applicationStatusEnum.enumValues}
+              current={application?.status ?? null}
+            />
+            {latestMatch ? (
+              <Badge
+                variant={latestMatch.score >= 70 ? "accent" : "default"}
+                className="ml-auto tabular-nums"
+                title="Your latest match score"
+              >
+                {latestMatch.score}/100
+              </Badge>
+            ) : null}
+          </div>
+        ) : null}
 
         {latestProfile ? (
           <div className="flex flex-wrap items-start gap-2">
@@ -375,11 +449,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
                 size="sm"
                 variant="outline"
               />
-            ) : (
-              <Badge variant="accent" className="self-center">
-                Tracked — {application.status}
-              </Badge>
-            )}
+            ) : null}
           </div>
         ) : (
           <p className="text-sm text-muted">
@@ -483,19 +553,15 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
                   ))}
                 </ul>
               ) : null}
-              {canMarkApplied ? (
+              {canMarkApplied && latestProfile ? (
                 <ActionForm
-                  action={markApplied}
-                  hiddenFields={{ applicationId: application.id, jobId: job.id }}
+                  action={setApplicationStatus}
+                  hiddenFields={{ jobId: job.id, status: "applied" }}
                   submitLabel="I sent it — mark as applied"
                   pendingText="Saving…"
                   size="sm"
                   variant="outline"
                 />
-              ) : !application ? (
-                <p className="text-xs text-muted">
-                  Track it or draft a cover letter to follow the application here.
-                </p>
               ) : null}
             </CardContent>
           </Card>
