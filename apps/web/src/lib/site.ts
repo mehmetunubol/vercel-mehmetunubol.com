@@ -58,6 +58,13 @@ export const site = {
   summary:
     "Backend engineer with 10+ years of experience building distributed systems across telecom, satellite, automotive and SaaS platforms. Most recently built event-driven microservices for a live platform with millions of users, using Node.js, TypeScript, Kafka, NATS and ClickHouse. Track record of modernizing legacy systems, leading cloud-native microservices migrations and running large-scale performance testing. Builds LLM-powered applications with the Anthropic API and works daily with AI-assisted development (Claude Code, Cursor). Looking to bring this backend depth to products built on LLMs: agent workflows, data pipelines and evaluation.",
   availability: "Available immediately · Open to remote or hybrid roles · Willing to relocate if required",
+  // Homepage numbers strip. Only facts already stated on the CV. The
+  // projects count is added on the page from `projects.length`.
+  stats: [
+    { value: 10, suffix: "+", label: "years building backend and distributed systems" },
+    { value: 1, suffix: "M+", label: "users on the live consumer platform I most recently built for" },
+    { value: 4, label: "industries: telecom, satellite, automotive and SaaS" },
+  ],
   nav: [
     { label: "About", href: "#about" },
     { label: "Experience", href: "#experience" },

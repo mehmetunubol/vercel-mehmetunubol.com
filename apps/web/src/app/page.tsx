@@ -5,6 +5,12 @@ import { SectionHeading } from "@/components/section-heading";
 import { RotatingWord } from "@/components/rotating-word";
 import { CurrentFocusCard } from "@/components/current-focus-card";
 import { SiteBackground } from "@/components/site-background";
+import { SmoothScroll } from "@/components/motion/smooth-scroll";
+import { Glider, Stop } from "@/components/motion/glider";
+import { SplitReveal } from "@/components/motion/split-reveal";
+import { StatsStrip } from "@/components/motion/stats-strip";
+import { TimelineProgress } from "@/components/motion/timeline-progress";
+import { Magnetic } from "@/components/motion/magnetic";
 import { site } from "@/lib/site";
 import { getSkillUsage, isActiveSkill } from "@/lib/skill-usage";
 
@@ -14,8 +20,16 @@ export default function Home() {
   return (
     <SiteBackground sectionIds={["about", "experience", "skills", "projects", "contact"]}>
       <Shell className="bg-transparent" header={<SiteHeader />} footer={<SiteFooter />}>
+        <SmoothScroll />
+        <Glider />
         <div className="flex flex-col gap-28 sm:gap-36">
           <HeroSection />
+          <StatsStrip
+            stats={[
+              ...site.stats,
+              { value: site.projects.length, label: "personal and AI projects built" },
+            ]}
+          />
           <ExperienceSection />
           <SkillsSection />
           <ProjectsSection />
@@ -55,6 +69,7 @@ function HeroSection() {
           <Reveal delayMs={140} className="min-w-0">
             <h1 className="text-gradient text-4xl font-bold leading-[1.05] tracking-tight break-words sm:text-5xl lg:text-6xl">
               {site.name}
+              <Stop />
             </h1>
           </Reveal>
 
@@ -66,15 +81,17 @@ function HeroSection() {
 
           <Reveal delayMs={260} className="min-w-0">
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <a
-                href={`mailto:${site.email}`}
-                className="group inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-5 text-sm font-medium text-accent-foreground shadow-lg shadow-transparent transition-shadow duration-300 hover:shadow-accent/40"
-              >
-                Get in touch
-                <span aria-hidden className="transition-transform group-hover:translate-x-0.5">
-                  &rarr;
-                </span>
-              </a>
+              <Magnetic>
+                <a
+                  href={`mailto:${site.email}`}
+                  className="group inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-5 text-sm font-medium text-accent-foreground shadow-lg shadow-transparent transition-shadow duration-300 hover:shadow-accent/40"
+                >
+                  Get in touch
+                  <span aria-hidden className="transition-transform group-hover:translate-x-0.5">
+                    &rarr;
+                  </span>
+                </a>
+              </Magnetic>
               <a
                 href="https://www.linkedin.com/in/mehmet-unubol"
                 target="_blank"
@@ -83,14 +100,16 @@ function HeroSection() {
               >
                 LinkedIn
               </a>
-              <a
-                href="/MehmetUnubol_CV.pdf"
-                download
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-border px-5 text-sm font-medium transition-colors hover:border-accent/40 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-              >
-                Download CV
-                <span aria-hidden>↓</span>
-              </a>
+              <Magnetic>
+                <a
+                  href="/MehmetUnubol_CV.pdf"
+                  download
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-border px-5 text-sm font-medium transition-colors hover:border-accent/40 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  Download CV
+                  <span aria-hidden>↓</span>
+                </a>
+              </Magnetic>
             </div>
           </Reveal>
 
@@ -118,6 +137,7 @@ function ExperienceSection() {
     <section id="experience" className="flex scroll-mt-24 flex-col gap-10">
       <SectionHeading index="01" title="Experience" />
       <div className="relative flex flex-col gap-3 border-l border-border pl-6 sm:pl-8">
+        <TimelineProgress />
         {site.experience.map((job, index) => {
           const hasDetails = Boolean(job.summary || job.highlights || job.tech);
           return (
@@ -126,7 +146,10 @@ function ExperienceSection() {
               delayMs={index * 70}
               className="group relative"
             >
-              <span className="absolute -left-[1.85rem] top-2 h-3 w-3 rounded-full border-2 border-background bg-border transition-colors group-hover:bg-accent sm:-left-[2.35rem]" />
+              <span
+                data-timeline-dot
+                className="absolute -left-[1.85rem] top-2 z-10 h-3 w-3 rounded-full border-2 border-background bg-border transition-colors duration-500 group-hover:bg-accent data-[lit=true]:bg-accent sm:-left-[2.35rem]"
+              />
               <div
                 tabIndex={hasDetails ? 0 : undefined}
                 className="glass rounded-lg p-5 outline-none transition-all duration-300 hover:-translate-y-0.5 hover:glow-ring focus-visible:glow-ring"
@@ -160,9 +183,7 @@ function ExperienceSection() {
                   <div className="grid grid-rows-[1fr] opacity-100 transition-all duration-500 ease-out md:grid-rows-[0fr] md:opacity-0 md:group-hover:grid-rows-[1fr] md:group-hover:opacity-100 md:group-focus-within:grid-rows-[1fr] md:group-focus-within:opacity-100">
                     <div className="overflow-hidden">
                       <div className="flex flex-col gap-3 pt-4">
-                        {job.summary ? (
-                          <p className="text-sm text-muted">{job.summary}</p>
-                        ) : null}
+                        {job.summary ? <p className="text-sm text-muted">{job.summary}</p> : null}
                         {job.highlights ? (
                           <ul className="flex flex-col gap-1.5 text-sm text-muted">
                             {job.highlights.map((item) => (
@@ -384,19 +405,23 @@ function ContactSection() {
         <div className="rounded-2xl border border-border bg-surface p-8 sm:p-12">
           <div className="flex flex-col gap-4">
             <span className="font-mono text-xs text-accent">04 / contact</span>
-            <h2 className="max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl">
-              Get in touch.
-            </h2>
+            <SplitReveal
+              text="Get in touch"
+              after={<Stop />}
+              className="max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl"
+            />
             <p className="max-w-xl text-lg text-muted">
               Open to back-end and full-stack roles. Email is the fastest way to reach me.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-3">
-              <a
-                href={`mailto:${site.email}`}
-                className="inline-flex h-11 items-center justify-center rounded-md bg-accent px-5 font-mono text-sm font-medium text-accent-foreground shadow-lg shadow-transparent transition-shadow duration-300 hover:glow-ring"
-              >
-                {site.email}
-              </a>
+              <Magnetic>
+                <a
+                  href={`mailto:${site.email}`}
+                  className="inline-flex h-11 items-center justify-center rounded-md bg-accent px-5 font-mono text-sm font-medium text-accent-foreground shadow-lg shadow-transparent transition-shadow duration-300 hover:glow-ring"
+                >
+                  {site.email}
+                </a>
+              </Magnetic>
               {site.socials
                 .filter((social) => social.href.startsWith("http"))
                 .map((social) => (
