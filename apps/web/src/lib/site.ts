@@ -364,7 +364,7 @@ export const site = {
     {
       name: "Community Hub",
       description:
-        "A branded home for hobby communities that organise in one big WhatsApp group: chat stays in WhatsApp, while events, RSVPs, announcements and house rules live in the community's own themed web app. Multi-tenant, join with just a name, event maps with road routes, polls, installable PWA, Turkish/English UI. Pilot live with a real community.",
+        "A branded home for hobby communities that organise in one big WhatsApp group: chat stays in WhatsApp, while events, RSVPs, announcements and house rules live in the community's own themed web app. Multi-tenant, join with just a name, event maps with road routes, polls, installable PWA, Turkish/English UI.",
       href: "https://platform.mehmetunubol.com/",
       tech: ["Next.js", "PostgreSQL", "Neon", "Drizzle", "Better Auth", "MapLibre"],
     },
