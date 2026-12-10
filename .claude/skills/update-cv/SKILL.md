@@ -15,10 +15,12 @@ There are two sources, kept in sync by hand (since 2026-11):
 
 - **Downloadable CV** (`apps/web/public/MehmetUnubol_CV.pdf` / `.docx`, linked
   from the homepage "Download CV" button): exported from the Google Doc
-  "Mehmet_Unubol_CV_2026 (public, no phone)" in Mehmet's Google Drive, a copy
-  of his main CV "Mehmet_Unubol_CV_2026 (working copy)" with the phone number
-  removed. When the main CV changes, re-copy it (Drive `copy_file`), strip the
-  phone line (Docs `update_doc` replaceAllText), then export PDF and DOCX
+  "Mehmet_Unubol_CV_2026 (public, no phone)" (Drive id
+  1o49W-5fzGXWygH86muvP-16I7d9m6qHGFwJjQquNXw8). It mirrors his main CV,
+  "Mehmet_Unubol_CV_2026 (private, with references)" (Drive id
+  1cBSY41xmu_wgjeiem8nLQvloWXYoyIW8ZeVIKKpfVi4), minus the phone number and
+  the References section. When the main CV changes, apply the same edits to
+  the public copy (Docs `update_doc`), then export PDF and DOCX
   (Drive `download_file_content` with `exportMimeType`) over the two files in
   `public/`. Check the exports with `pdftotext` that no phone number remains.
 - **Website content**: `apps/web/src/lib/site.ts`. When the CV changes,
@@ -83,6 +85,8 @@ There are two sources, kept in sync by hand (since 2026-11):
   they are exports of Mehmet's Google Doc. Change the doc, then re-export.
 - Never publish the CV with the phone number (scam/spam risk). Keep it out
   of `public/` and out of `site.ts`.
+- Never publish the References section: it holds other people's personal
+  email addresses. It stays in the private main CV only.
 - Don't add data that isn't true of the actual CV/background — if unsure
   whether something belongs (e.g. a skill, a date range), ask rather than
   guess.
