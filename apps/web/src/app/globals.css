@@ -154,3 +154,95 @@
     0 0 0 1px color-mix(in srgb, var(--color-accent) 55%, transparent),
     0 16px 44px -10px color-mix(in srgb, var(--color-accent) 55%, transparent);
 }
+
+/* ---------- Scroll motion (homepage) ---------- */
+
+/* A heading's full stop: solid by default, a hollow ring while the
+   <Glider> signal is running (html.glide-on), since the live dot sits on it. */
+.stop {
+  display: inline-block;
+  width: 0.2em;
+  height: 0.2em;
+  margin-left: 0.08em;
+  border-radius: 9999px;
+  background-color: var(--color-accent);
+  vertical-align: baseline;
+  transition:
+    background-color 300ms ease,
+    box-shadow 300ms ease;
+}
+
+.glide-on .stop {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 max(1.5px, 0.035em) color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.glider,
+.glider-trail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 9999px;
+  will-change: transform;
+}
+
+.glider {
+  opacity: 0;
+  background-color: var(--color-accent);
+  box-shadow:
+    0 0 10px 1px color-mix(in srgb, var(--color-accent) 70%, transparent),
+    0 0 28px 4px color-mix(in srgb, var(--color-accent) 30%, transparent);
+  transition: opacity 300ms ease;
+}
+
+.glider-trail {
+  opacity: 0;
+  background-color: color-mix(in srgb, var(--color-accent) 80%, var(--color-accent-2));
+}
+
+/* Word-by-word heading reveal (<SplitReveal>). */
+.split-word {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  /* Room for descenders inside the clip box. */
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+}
+
+.split-word-inner {
+  display: inline-block;
+  transition: transform 800ms cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+
+.split-reveal[data-reveal="hidden"] .split-word-inner {
+  transform: translateY(110%);
+}
+
+/* Rules above the stats that draw in from the left. */
+.stats-rule {
+  display: block;
+  height: 1px;
+  background: linear-gradient(to right, var(--color-accent), var(--color-border) 60%);
+  transform-origin: left;
+  transition: transform 900ms cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+
+.stats-strip[data-run="false"] .stats-rule {
+  transform: scaleX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split-word-inner,
+  .stats-rule {
+    transition: none;
+    transform: none !important;
+  }
+}
+
+@media print {
+  .glider,
+  .glider-trail {
+    display: none;
+  }
+}

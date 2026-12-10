@@ -13,12 +13,15 @@ import {
   matches,
   profiles,
   searchPreferences,
+  syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
 import { DISMISS_RETENTION_DAYS, listRecentlyDiscarded } from "@/lib/dismissed";
 import { formatTimeAgo } from "@/lib/format";
 import { escapeLike, preferenceWhereClause } from "@/lib/preferences";
+import { SyncScoreCard } from "@/components/sync-score-card";
 import { AppShell } from "@/components/app-shell";
+import { getScoringStatus } from "@/lib/auto-match";
 import { SelectAllCheckbox } from "@/components/select-all-checkbox";
 import { SubmitButton } from "@/components/submit-button";
 import { clearUnmatchedJobs, discardSelectedJobs, restoreDismissedJob } from "./actions";
@@ -32,13 +35,17 @@ const PAGE_SIZE = 50;
 
 const SOURCE_OPTIONS = jobSourceEnum.enumValues;
 
+/** Statuses at which a job has been applied to; hidden from the list by default. */
+const APPLIED_OR_LATER = ["applied", "interviewing", "rejected", "offer"] as const;
+
 export default async function JobsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; q?: string; source?: string }>;
+  searchParams: Promise<{ page?: string; q?: string; source?: string; applied?: string }>;
 }) {
   const userId = await requireUserId();
-  const { page: pageParam, q, source } = await searchParams;
+  const { page: pageParam, q, source, applied } = await searchParams;
+  const showApplied = applied === "1";
   const page = Math.max(1, Number(pageParam) || 1);
   const sourceFilter = SOURCE_OPTIONS.includes(source as (typeof SOURCE_OPTIONS)[number])
     ? (source as (typeof SOURCE_OPTIONS)[number])
@@ -52,6 +59,8 @@ export default async function JobsPage({
     [prefs],
     [latestProfile],
     recentlyDiscarded,
+    syncRows,
+    scoring,
   ] = await Promise.all([
     db.select().from(trackedBoards).orderBy(desc(trackedBoards.createdAt)),
     userId
@@ -74,10 +83,28 @@ export default async function JobsPage({
           .limit(1)
       : Promise.resolve([]),
     listRecentlyDiscarded(),
+    db.select().from(syncStatus),
+    userId ? getScoringStatus(userId) : Promise.resolve(null),
   ]);
   const aggregatorAutoSync = new Map(
     aggregatorSettingsRows.map((row) => [row.id, row.autoSyncEnabled]),
   );
+  const lastSynced = new Map(syncRows.map((row) => [row.id, row.lastSyncedAt]));
+
+  // Jobs you've already applied to (or got further with) live on
+  // /applications; they're left out here unless ?applied=1.
+  const hideAppliedClause =
+    userId && !showApplied
+      ? sql`NOT EXISTS (
+          SELECT 1 FROM ${applications}
+          WHERE ${qualified(applications.jobId)} = ${qualified(jobs.id)}
+            AND ${qualified(applications.userId)} = ${userId}
+            AND ${qualified(applications.status)} IN (${sql.join(
+              APPLIED_OR_LATER.map((status) => sql`${status}`),
+              sql`, `,
+            )})
+        )`
+      : undefined;
 
   // Filter in SQL before LIMIT — filtering in JS after truncating to a page
   // of recent rows would silently miss matches outside that page.
@@ -91,6 +118,7 @@ export default async function JobsPage({
         )
       : undefined,
     sourceFilter ? eq(jobs.source, sourceFilter) : undefined,
+    hideAppliedClause,
   ].filter((clause): clause is NonNullable<typeof clause> => clause !== undefined);
   const whereClause =
     prefsClause && extraClauses.length > 0
@@ -98,11 +126,9 @@ export default async function JobsPage({
       : extraClauses.length > 0
         ? and(...extraClauses)
         : prefsClause;
-  // Any job with an applications row (any status, including "discovered" —
-  // matches the "Tracked — {status}" badge already shown on the job detail
-  // page) sorts to the end of the list (in SQL, so it holds across pages)
-  // and gets an "In application" tag — no need to keep scanning past jobs
-  // you've already tracked.
+  // A tracked job that's still shown (not applied yet, or ?applied=1) sorts
+  // to the end of the list (in SQL, so it holds across pages) and carries
+  // its application status as a badge.
   const applicationStatusSql = userId
     ? sql<string | null>`(
         SELECT ${qualified(applications.status)} FROM ${applications}
@@ -151,7 +177,7 @@ export default async function JobsPage({
           })
           .from(matches)
           .innerJoin(jobs, eq(matches.jobId, jobs.id))
-          .where(eq(matches.profileId, latestProfile.id))
+          .where(and(eq(matches.profileId, latestProfile.id), hideAppliedClause))
           .orderBy(matches.jobId, desc(matches.createdAt))
       : Promise.resolve([]),
   ]);
@@ -163,6 +189,7 @@ export default async function JobsPage({
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (sourceFilter) params.set("source", sourceFilter);
+    if (showApplied) params.set("applied", "1");
     params.set("page", String(targetPage));
     return `/jobs?${params.toString()}`;
   };
@@ -171,8 +198,17 @@ export default async function JobsPage({
     const params = new URLSearchParams();
     if (q && param !== "q") params.set("q", q);
     if (sourceFilter && param !== "source") params.set("source", sourceFilter);
+    if (showApplied) params.set("applied", "1");
     return params.toString() ? `/jobs?${params.toString()}` : "/jobs";
   };
+
+  const appliedToggleHref = (() => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (sourceFilter) params.set("source", sourceFilter);
+    if (!showApplied) params.set("applied", "1");
+    return params.toString() ? `/jobs?${params.toString()}` : "/jobs";
+  })();
 
   return (
     <AppShell>
@@ -188,6 +224,8 @@ export default async function JobsPage({
             Search preferences →
           </Link>
         </div>
+
+        <SyncScoreCard lastSynced={lastSynced} autoSync={aggregatorAutoSync} scoring={scoring} />
 
         {recommended.length > 0 && (
           <Card>
@@ -234,6 +272,14 @@ export default async function JobsPage({
               </CardTitle>
               <p className="mt-1 text-xs text-muted">
                 {filteredCount} total · showing {filteredJobs.length} · page {page} of {totalPages}
+                {userId ? (
+                  <>
+                    {" · "}
+                    <Link href={appliedToggleHref} className="text-accent hover:underline">
+                      {showApplied ? "Hide applied jobs" : "Show applied jobs"}
+                    </Link>
+                  </>
+                ) : null}
               </p>
             </div>
             {prefs ? (
@@ -251,6 +297,7 @@ export default async function JobsPage({
           </CardHeader>
           <CardContent className="space-y-3">
             <form className="flex flex-wrap items-end gap-2" action="/jobs">
+              {showApplied ? <input type="hidden" name="applied" value="1" /> : null}
               <div className="flex-1 space-y-1">
                 <label htmlFor="jobs-search-q" className="text-xs text-muted">
                   Search

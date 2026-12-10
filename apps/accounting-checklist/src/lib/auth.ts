@@ -3,15 +3,18 @@ import Google from "next-auth/providers/google";
 import { getToken } from "next-auth/jwt";
 import type { NextRequest } from "next/server";
 
-// drive.file scope only — this app can see/manage files *it* creates,
-// never the user's whole Drive. gmail.compose lets the Report tab create a
-// draft (with the month's uploads attached) — it can't read the mailbox.
+// drive.file: create/change only files this app made. drive.readonly: read
+// (never change) other Drive files — used to import the monthly statement
+// reports the aylik-ekstre-analizi skill writes. gmail.compose lets the
+// Report tab create a draft — it can't read the mailbox.
 // Changing this list requires signing out and back in to re-consent.
+export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const DRIVE_SCOPE = [
   "openid",
   "email",
   "profile",
   "https://www.googleapis.com/auth/drive.file",
+  DRIVE_READONLY_SCOPE,
   "https://www.googleapis.com/auth/gmail.compose",
 ].join(" ");
 
@@ -20,6 +23,8 @@ declare module "next-auth/jwt" {
     accessToken?: string;
     refreshToken?: string;
     expiresAt?: number;
+    // Scopes Google actually granted at sign-in (space-separated).
+    scope?: string;
   }
 }
 
@@ -52,6 +57,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, account }) {
       if (account) {
         token.accessToken = account.access_token;
+        token.scope = account.scope;
         token.refreshToken = account.refresh_token;
         token.expiresAt = account.expires_at;
         return token;
@@ -109,4 +115,16 @@ export async function getDriveAccessToken(req: NextRequest): Promise<string | nu
     secureCookie: process.env.NODE_ENV === "production",
   });
   return token?.accessToken ?? null;
+}
+
+// Whether the current session was granted a scope. Sessions from before a
+// scope was added don't record one, so they correctly read as "not granted"
+// until the user signs in again.
+export async function sessionHasScope(req: NextRequest, scope: string): Promise<boolean> {
+  const token = await getToken({
+    req,
+    secret: process.env.AUTH_SECRET,
+    secureCookie: process.env.NODE_ENV === "production",
+  });
+  return (token?.scope ?? "").split(" ").includes(scope);
 }

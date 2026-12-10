@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { type ButtonSize, type ButtonVariant } from "@repo/ui";
 import { SubmitButton } from "@/components/submit-button";
 
-export type ActionResult = { ok: true } | { ok: false; message: string };
+export type ActionResult = { ok: true; message?: string } | { ok: false; message: string };
 
 export function ActionForm({
   action,
@@ -44,9 +44,9 @@ export function ActionForm({
           {state.message}
         </p>
       ) : null}
-      {state?.ok && successText ? (
+      {state?.ok && (state.message || successText) ? (
         <p className="text-xs text-accent" role="status">
-          {successText}
+          {state.message ?? successText}
         </p>
       ) : null}
     </form>

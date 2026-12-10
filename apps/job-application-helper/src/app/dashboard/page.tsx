@@ -1,8 +1,7 @@
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@repo/ui";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, notExists, sql } from "drizzle-orm";
 import Link from "next/link";
 import { requireUserId } from "@/lib/auth";
-import { AGGREGATOR_IDS, AGGREGATOR_LABELS } from "@/lib/ats/sources";
 import { db } from "@/lib/db";
 import {
   aggregatorSettings,
@@ -15,7 +14,9 @@ import {
   syncStatus,
   trackedBoards,
 } from "@/lib/db/schema";
+import { SyncScoreCard } from "@/components/sync-score-card";
 import { AppShell } from "@/components/app-shell";
+import { getScoringStatus } from "@/lib/auto-match";
 import { formatTimeAgo } from "@/lib/format";
 import { FOLLOW_UP_AFTER_DAYS, listFollowUps } from "@/lib/status-history";
 
@@ -29,6 +30,8 @@ function syncFreshness(date: Date | null, paused: boolean): { dot: string; text:
   if (diffHours < 72) return { dot: "bg-amber-500", text: "text-amber-500" };
   return { dot: "bg-red-500", text: "text-red-500" };
 }
+
+const TOP_MATCH_MIN_SCORE = 60;
 
 export default async function DashboardPage() {
   const userId = await requireUserId();
@@ -74,11 +77,6 @@ export default async function DashboardPage() {
       lastSyncedAt: board.lastFetchedAt,
       inactive: !board.active ? "paused" : !board.autoSyncEnabled ? "auto-sync off" : null,
     })),
-    ...AGGREGATOR_IDS.map((id) => ({
-      label: AGGREGATOR_LABELS[id],
-      lastSyncedAt: aggregatorSyncMap.get(`aggregator:${id}`) ?? null,
-      inactive: (aggregatorAutoSync.get(id) ?? true) ? null : "auto-sync off",
-    })),
     ...savedSearches.map((search) => ({
       label: `${search.name} (LinkedIn)`,
       lastSyncedAt: search.lastRunAt,
@@ -96,7 +94,38 @@ export default async function DashboardPage() {
     { label: "Matches scored", value: matchCount },
   ];
 
-  const followUps = userId ? await listFollowUps(userId) : [];
+  const [followUps, scoring, topMatchRows] = userId
+    ? await Promise.all([
+        listFollowUps(userId),
+        getScoringStatus(userId),
+        // Latest score per job, for jobs you haven't started an application for.
+        db
+          .selectDistinctOn([matches.jobId], {
+            jobId: jobs.id,
+            title: jobs.title,
+            company: jobs.company,
+            location: jobs.location,
+            score: matches.score,
+          })
+          .from(matches)
+          .innerJoin(profiles, eq(matches.profileId, profiles.id))
+          .innerJoin(jobs, eq(matches.jobId, jobs.id))
+          .where(
+            and(
+              eq(profiles.userId, userId),
+              gte(matches.score, TOP_MATCH_MIN_SCORE),
+              notExists(
+                db
+                  .select({ one: sql`1` })
+                  .from(applications)
+                  .where(and(eq(applications.jobId, jobs.id), eq(applications.userId, userId))),
+              ),
+            ),
+          )
+          .orderBy(matches.jobId, desc(matches.createdAt)),
+      ])
+    : [[], null, []];
+  const topMatches = [...topMatchRows].sort((a, b) => b.score - a.score).slice(0, 8);
 
   const statusCounts = applicationStatusEnum.enumValues
     .map((status) => ({
@@ -174,14 +203,57 @@ export default async function DashboardPage() {
           </Card>
         ) : null}
 
+        {topMatches.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Top matches</CardTitle>
+              <CardDescription>
+                Scored {TOP_MATCH_MIN_SCORE}+ and not in your applications yet.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {topMatches.map((match) => (
+                <Link
+                  key={match.jobId}
+                  href={`/jobs/${match.jobId}`}
+                  className="flex items-center justify-between gap-3 rounded-md border border-border p-2 text-sm transition-colors hover:border-accent/40"
+                >
+                  <span className="min-w-0 truncate">
+                    {match.title} <span className="text-muted">— {match.company}</span>
+                    {match.location ? (
+                      <span className="text-xs text-muted"> · {match.location}</span>
+                    ) : null}
+                  </span>
+                  <Badge
+                    variant={match.score >= 70 ? "accent" : "default"}
+                    className="shrink-0 tabular-nums"
+                  >
+                    {Math.round(match.score)}
+                  </Badge>
+                </Link>
+              ))}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        <SyncScoreCard
+          lastSynced={aggregatorSyncMap}
+          autoSync={aggregatorAutoSync}
+          scoring={scoring}
+        />
+
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Sync status</CardTitle>
+            <CardTitle className="text-base">Boards & LinkedIn</CardTitle>
             <CardDescription>
-              Last sync per source. The daily cron refreshes everything without a muted label.
+              Last sync per tracked board and saved search. The daily cron refreshes everything
+              without a muted label.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
+            {syncTargets.length === 0 ? (
+              <p className="text-xs text-muted">No tracked boards or LinkedIn searches.</p>
+            ) : null}
             {syncTargets.map((target) => {
               const freshness = syncFreshness(target.lastSyncedAt, target.inactive !== null);
               return (

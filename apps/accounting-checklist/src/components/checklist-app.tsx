@@ -5,6 +5,10 @@ import { MonthPicker } from "@/components/month-picker";
 import { ChecklistItem, type ReportLinking } from "@/components/checklist-item";
 import { DefaultsPanel } from "@/components/defaults-panel";
 import { PaymentsTotals } from "@/components/payments-totals";
+import { StatementPanel, type ImportedMonth } from "@/components/statement-panel";
+import { SpendingTrend, type TrendState } from "@/components/spending-trend";
+import type { StatementAnalysis } from "@/lib/statements/analysis";
+import { applyStatementAnalysis } from "@/lib/statements/autofill";
 import {
   CHECKLISTS,
   CHECKLIST_KEYS,
@@ -34,6 +38,13 @@ import {
   removeLinksTo,
   type ChecklistFile,
 } from "@/lib/files";
+
+function historyError(code: string | undefined, status: number | undefined): string {
+  if (code === "needs_reauth") {
+    return "To import your monthly reports, the app needs read-only access to your Drive — sign out and sign back in once to allow it.";
+  }
+  return describeHttpError("load the spending history", status);
+}
 
 const GMAIL_ERROR_MESSAGES: Record<string, string> = {
   gmail_scope: "Gmail access isn't granted yet — sign out and sign back in once to allow creating drafts.",
@@ -72,6 +83,13 @@ export function ChecklistApp() {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [invoicesError, setInvoicesError] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [statementError, setStatementError] = useState<{ month: string; text: string } | null>(null);
+  const [trend, setTrend] = useState<TrendState>({ status: "loading" });
+  const [trendVersion, refreshTrend] = useReducer((n: number) => n + 1, 0);
+  const [imported, setImported] = useState<{ month: string; data: ImportedMonth | null } | null>(null);
+  // Full breakdown of an analysed month, loaded from Drive by data file id.
+  const [statementDetails, setStatementDetails] = useState<{ id: string; analysis: StatementAnalysis } | null>(null);
   // Failed background saves, per queue — drives the "not saved" banner.
   const [saveFailure, setSaveFailure] = useState<{ state?: WriteResult; defaults?: WriteResult }>({});
   const [retryingSave, setRetryingSave] = useState(false);
@@ -152,6 +170,67 @@ export function ChecklistApp() {
         setInvoicesError(true);
       });
   }, [checklist, month]);
+
+  const statementFileId = checklist === "payments" ? state?.months[month]?.statement?.dataFileId : undefined;
+  useEffect(() => {
+    if (!statementFileId) return;
+    let cancelled = false;
+    fetch(`/api/statements?id=${encodeURIComponent(statementFileId)}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((analysis: StatementAnalysis) => {
+        if (!cancelled) setStatementDetails({ id: statementFileId, analysis });
+      })
+      .catch(() => {
+        if (!cancelled) setStatementError({ month, text: "Couldn't load the saved statement breakdown from Drive. Reload to try again." });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [statementFileId, month]);
+
+  // Month-by-month history for the trend (the skill's reports + months
+  // analysed here). Refetched after an analysis.
+  useEffect(() => {
+    if (checklist !== "payments") return;
+    let cancelled = false;
+    fetch("/api/statements/history")
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (res.ok && body) setTrend({ status: "ready", skillFolderFound: body.skillFolderFound, months: body.months });
+        else setTrend({ status: "error", message: historyError(body?.error, res.status) });
+      })
+      .catch(() => {
+        if (!cancelled) setTrend({ status: "error", message: historyError(undefined, undefined) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [checklist, trendVersion]);
+
+  // A month not analysed here shows the skill's report for it, if any.
+  const showImported = checklist === "payments" && state !== null && !state.months[month]?.statement;
+  useEffect(() => {
+    if (!showImported) return;
+    let cancelled = false;
+    fetch(`/api/statements/history?month=${month}`)
+      .then(async (res) => {
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        if (cancelled) return;
+        setImported({
+          month,
+          data: body?.analysis
+            ? { analysis: body.analysis, csv: body.csv, summaryPdf: body.summaryPdf, rawStatements: body.rawStatements ?? [] }
+            : null,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setImported({ month, data: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showImported, month]);
 
   // Loads another checklist's state into the store if it isn't there yet
   // (e.g. Report, while working on Invoices). Null if it can't be loaded.
@@ -466,6 +545,62 @@ export function ChecklistApp() {
     }
   }
 
+  const STATEMENT_ERRORS: Record<string, string> = {
+    no_statements: "Upload the statement PDFs under Credit cards first.",
+    no_pdf_statements: "None of the uploaded statement files is a PDF.",
+    statements_unreadable: "A statement file couldn't be read from Drive (deleted, or too large). Remove it and upload it again.",
+    gemini_not_configured:
+      "Statement analysis isn't set up yet — add a GEMINI_API_KEY (from a billing-enabled Google Cloud project) to the app's Vercel settings.",
+    gemini_unavailable: "Gemini couldn't be reached or is overloaded right now. Try again in a minute.",
+    gemini_unreadable: "Gemini's answer couldn't be read. Try again — if it keeps happening, the PDFs may be scanned images.",
+  };
+
+  async function handleAnalyzeStatements() {
+    const target = { checklist: "payments" as const, month };
+    setStatementError(null);
+    setAnalyzing(true);
+    try {
+      // The server reads the uploaded statement list from Drive.
+      const saved = await flushWrites(stateWrites.current);
+      if (!saved) {
+        setStatementError({ month: target.month, text: "Couldn't save your latest changes first, so nothing was analysed. Try again." });
+        return;
+      }
+      const res = await fetch("/api/statements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month: target.month }),
+      }).catch(() => null);
+      const body = (await res?.json().catch(() => null)) as
+        | { error?: string; analysis?: StatementAnalysis; csv?: { id: string; webViewLink: string }; dataFileId?: string }
+        | null;
+      if (!res?.ok || !body?.analysis || !body.csv || !body.dataFileId) {
+        setStatementError({
+          month: target.month,
+          text: (body?.error && STATEMENT_ERRORS[body.error]) ?? describeHttpError("analyse the statements", res?.status),
+        });
+        return;
+      }
+      const { analysis, csv, dataFileId } = body;
+      let kept: string[] = [];
+      updateMonthState((prev) => {
+        const result = applyStatementAnalysis(prev, analysis, { csv, dataFileId, analyzedAt: new Date().toISOString() });
+        kept = result.keptManual;
+        return result.month;
+      }, target);
+      setStatementDetails({ id: dataFileId, analysis });
+      refreshTrend();
+      if (kept.length > 0) {
+        setStatementError({
+          month: target.month,
+          text: `Kept the amounts you typed for ${kept.join(", ")}. Clear a card's amount and analyse again to fill it from the statement.`,
+        });
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
   async function handleCreateDraft() {
     const missing = planReportEmail(items, monthState, month).missing.map((title) => `• ${title}`);
     if (
@@ -748,6 +883,25 @@ export function ChecklistApp() {
           );
         })}
       </div>
+      {checklist === "payments" ? (
+        <StatementPanel
+          key={month}
+          statement={monthState.statement}
+          statementCount={
+            monthState.files.filter(
+              (f) => f.itemIndex === items.find((i) => i.repeatableKey === "creditCards")?.index,
+            ).length
+          }
+          details={
+            statementDetails && statementDetails.id === monthState.statement?.dataFileId ? statementDetails.analysis : null
+          }
+          analyzing={analyzing}
+          error={statementError?.month === month ? statementError.text : null}
+          imported={imported?.month === month ? imported.data : null}
+          onAnalyze={() => void handleAnalyzeStatements()}
+        />
+      ) : null}
+      {checklist === "payments" ? <SpendingTrend trend={trend} selectedMonth={month} onSelectMonth={setMonth} /> : null}
       {checklist === "payments" ? (
         <PaymentsTotals
           incomingError={invoicesError}

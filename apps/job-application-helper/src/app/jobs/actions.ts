@@ -5,8 +5,13 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import type { ActionResult } from "@/components/action-form";
-import { autoMatchNewJobsForUser } from "@/lib/auto-match";
-import { isAggregatorId, isBoardSource } from "@/lib/ats/sources";
+import { MANUAL_RUN_MAX_REQUESTS, autoMatchNewJobsForUser } from "@/lib/auto-match";
+import {
+  AGGREGATOR_IDS,
+  AGGREGATOR_LABELS,
+  isAggregatorId,
+  isBoardSource,
+} from "@/lib/ats/sources";
 import { fetchBoardJobs, syncAggregatorSource } from "@/lib/ats/sync";
 import { requireUserId } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -119,7 +124,6 @@ export async function syncBoard(
       .update(trackedBoards)
       .set({ lastFetchedAt: new Date() })
       .where(eq(trackedBoards.id, board.id));
-    await autoMatchNewJobsForUser(userId);
   } catch (error) {
     console.error(`Board sync failed for ${board.companyName}:`, error);
     return { ok: false, message: `Sync failed: ${errorMessage(error)}` };
@@ -216,15 +220,89 @@ export async function syncAggregator(
   if (!isAggregatorId(source)) return { ok: false, message: "Unknown aggregator." };
 
   try {
-    await syncAggregatorSource(source);
-    await autoMatchNewJobsForUser(userId);
+    const result = await syncAggregatorSource(source);
+    revalidatePath("/jobs");
+    revalidatePath("/dashboard");
+    return {
+      ok: true,
+      message:
+        `Synced ${result.processed} job${result.processed === 1 ? "" : "s"}` +
+        (result.skippedNorthAmericaOnly > 0
+          ? ` · skipped ${result.skippedNorthAmericaOnly} remote US/Canada-only`
+          : "") +
+        ".",
+    };
   } catch (error) {
     console.error(`Aggregator sync failed for ${source}:`, error);
     return { ok: false, message: `Sync failed: ${errorMessage(error)}` };
   }
+}
+
+/** Syncs every aggregator one after another; one failing doesn't stop the rest. */
+export async function syncAllAggregators(
+  _prevState: ActionResult | null,
+  _formData: FormData,
+): Promise<ActionResult> {
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+
+  let processed = 0;
+  let skipped = 0;
+  const failed: string[] = [];
+  for (const id of AGGREGATOR_IDS) {
+    try {
+      const result = await syncAggregatorSource(id);
+      processed += result.processed;
+      skipped += result.skippedNorthAmericaOnly;
+    } catch (error) {
+      console.error(`Aggregator sync failed for ${id}:`, error);
+      failed.push(AGGREGATOR_LABELS[id]);
+    }
+  }
   revalidatePath("/jobs");
   revalidatePath("/dashboard");
-  return { ok: true };
+  const summary =
+    `Synced ${processed} jobs` +
+    (skipped > 0 ? ` · skipped ${skipped} remote US/Canada-only` : "") +
+    ".";
+  return failed.length === AGGREGATOR_IDS.length
+    ? { ok: false, message: "Every source failed — try again later." }
+    : failed.length > 0
+      ? {
+          ok: false,
+          message: `${summary} Failed: ${failed.join(", ")} (sync it alone to see why).`,
+        }
+      : { ok: true, message: summary };
+}
+
+/** Scores the newest unscored jobs that pass your preferences, a few Gemini requests' worth. */
+export async function scoreNewJobsAction(
+  _prevState: ActionResult | null,
+  _formData: FormData,
+): Promise<ActionResult> {
+  const userId = await requireUserId();
+  if (!userId) return { ok: false, message: "Not signed in." };
+
+  const result = await autoMatchNewJobsForUser(userId, { maxRequests: MANUAL_RUN_MAX_REQUESTS });
+  revalidatePath("/jobs");
+  revalidatePath("/dashboard");
+  if (result.matched === 0) {
+    return {
+      ok: false,
+      message:
+        result.skipped === "no search preferences configured"
+          ? "Set your search preferences first."
+          : result.skipped === "no profile"
+            ? "Add a profile (CV) first."
+            : result.remaining === 0
+              ? "Nothing left to score."
+              : `Couldn't score now (${result.skipped ?? "no result"}).`,
+    };
+  }
+  return {
+    ok: true,
+    message: `Scored ${result.matched} job${result.matched === 1 ? "" : "s"} · ${result.remaining} still unscored.`,
+  };
 }
 
 export async function pasteJob(
@@ -251,7 +329,6 @@ export async function pasteJob(
       rawDescription: rawText,
     },
   ]);
-  await autoMatchNewJobsForUser(userId);
   revalidatePath("/jobs");
   return { ok: true };
 }
@@ -310,7 +387,6 @@ export async function runSavedSearchAction(
         .set({ lastRunAt: new Date() })
         .where(eq(linkedinSavedSearches.id, searchId));
     }
-    await autoMatchNewJobsForUser(userId);
     revalidatePath("/jobs");
     revalidatePath("/dashboard");
 

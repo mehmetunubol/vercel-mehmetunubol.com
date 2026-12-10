@@ -11,7 +11,6 @@ import {
   pasteJob,
   runSavedSearchAction,
   setBoardActive,
-  syncAggregator,
   syncBoard,
   toggleAggregatorAutoSync,
   toggleBoardAutoSync,
@@ -171,7 +170,10 @@ export function JobSources({
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Aggregators</CardTitle>
+              <CardTitle className="text-base">Aggregator auto-sync</CardTitle>
+              <p className="text-xs text-muted">
+                Whether the daily cron syncs each one. Sync buttons are at the top of the page.
+              </p>
             </CardHeader>
             <CardContent className="space-y-2">
               {AGGREGATOR_IDS.map((id) => (
@@ -184,14 +186,6 @@ export function JobSources({
                       </Badge>
                     ) : null}
                   </span>
-                  <ActionForm
-                    action={syncAggregator}
-                    hiddenFields={{ source: id }}
-                    submitLabel="Sync"
-                    pendingText="Syncing…"
-                    variant="outline"
-                    size="sm"
-                  />
                   <form action={toggleAggregatorAutoSync}>
                     <input type="hidden" name="id" value={id} />
                     <input

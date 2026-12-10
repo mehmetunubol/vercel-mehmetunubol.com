@@ -56,8 +56,15 @@ export const site = {
   country: "TR",
   email: "mehmetunubol@gmail.com",
   summary:
-    "Backend engineer with 10+ years of experience building distributed systems across telecom, satellite, automotive and SaaS platforms. Currently developing event-driven microservices for a live platform with millions of users, using Node.js, TypeScript, Kafka, NATS and ClickHouse. Track record of modernizing legacy systems, leading cloud-native microservices migrations and running large-scale performance testing. Builds LLM-powered applications with the Anthropic API and works daily with AI-assisted development (Claude Code, Cursor). Looking to bring this backend depth to products built on LLMs: agent workflows, data pipelines and evaluation.",
+    "Backend engineer with 10+ years of experience building distributed systems across telecom, satellite, automotive and SaaS platforms. Most recently built event-driven microservices for a live platform with millions of users, using Node.js, TypeScript, Kafka, NATS and ClickHouse. Track record of modernizing legacy systems, leading cloud-native microservices migrations and running large-scale performance testing. Builds LLM-powered applications with the Anthropic API and works daily with AI-assisted development (Claude Code, Cursor). Looking to bring this backend depth to products built on LLMs: agent workflows, data pipelines and evaluation.",
   availability: "Available immediately · Open to remote or hybrid roles · Willing to relocate if required",
+  // Homepage numbers strip. Only facts already stated on the CV. The
+  // projects count is added on the page from `projects.length`.
+  stats: [
+    { value: 10, suffix: "+", label: "years building backend and distributed systems" },
+    { value: 1, suffix: "M+", label: "users on the live consumer platform I most recently built for" },
+    { value: 4, label: "industries: telecom, satellite, automotive and SaaS" },
+  ],
   nav: [
     { label: "About", href: "#about" },
     { label: "Experience", href: "#experience" },
@@ -191,17 +198,43 @@ export const site = {
   ] satisfies CertificateItem[],
   experience: [
     {
+      company: "DeparSoft",
+      role: "Software Engineer",
+      period: "Oct 2026 — Present",
+      location: "Remote",
+      tag: "Part-time Contract",
+      summary:
+        "Integration testing and observability migration for a telecom operator's signalling-traffic pipeline.",
+      highlights: [
+        "Part-time contract on a telecom operator's signalling-traffic pipeline (Diameter, GTPv2, DNS, TCAP/MAP), made up of a Rust packet analyzer and Go storage and query services.",
+        "Built the end-to-end integration test harness (Python, pytest, Docker Compose) that runs the full pipeline locally with recorded traffic fixtures, contract tests and KPI checks.",
+        "Led testing and implementation of the observability migration from Elasticsearch to Coralogix, including a Go query translator that let the existing UI work without changes.",
+      ],
+      tech: [
+        "Go",
+        "Rust",
+        "Python",
+        "pytest",
+        "Docker Compose",
+        "Elasticsearch",
+        "Coralogix",
+        "Diameter",
+        "GTPv2",
+        "SS7/TCAP",
+      ],
+    },
+    {
       company: "Brainrocket",
       role: "Backend Developer",
-      period: "Feb 2026 — Present",
+      period: "Feb 2026 — Dec 2026",
       location: "Remote",
       summary:
         "Event-driven backend microservices for a live consumer platform with millions of users.",
       highlights: [
-        "Developing backend microservices for a live consumer platform with millions of users, built with Node.js, TypeScript, Kafka, NATS and ClickHouse.",
-        "Adapting existing applications and services to meet regulatory and licensing requirements in several global markets, working directly on the live production system.",
-        "Driving individual features end-to-end, from requirement gathering and solution design to implementation, in close collaboration with Product Owners and Tech Leads.",
-        "Using Claude for AI-assisted coding to accelerate implementation and improve code quality.",
+        "Developed backend microservices for a live consumer platform with millions of users, built with Node.js, TypeScript, Kafka, NATS and ClickHouse.",
+        "Adapted existing applications and services to meet regulatory and licensing requirements in several global markets, working directly on the live production system.",
+        "Drove individual features end-to-end, from requirement gathering and solution design to implementation, in close collaboration with Product Owners and Tech Leads.",
+        "Used Claude for AI-assisted coding to accelerate implementation and improve code quality.",
       ],
       tech: [
         "Node.js",
@@ -224,32 +257,6 @@ export const site = {
         "Coralogix",
         "Event-Driven",
         "REST / GraphQL",
-      ],
-    },
-    {
-      company: "DeparSoft",
-      role: "Test & Integration Engineer",
-      period: "Oct 2026 — Present",
-      location: "Remote",
-      tag: "Part-time Contract",
-      summary:
-        "Integration testing and observability migration for a telecom operator's signalling-traffic pipeline.",
-      highlights: [
-        "Part-time contract on a telecom operator's signalling-traffic pipeline (Diameter, GTPv2, DNS, TCAP/MAP), made up of a Rust packet analyzer and Go storage and query services.",
-        "Built the end-to-end integration test harness (Python, pytest, Docker Compose) that runs the full pipeline locally with recorded traffic fixtures, contract tests and KPI checks.",
-        "Led testing and implementation of the observability migration from Elasticsearch to Coralogix, including a Go query translator that let the existing UI work without changes.",
-      ],
-      tech: [
-        "Go",
-        "Rust",
-        "Python",
-        "pytest",
-        "Docker Compose",
-        "Elasticsearch",
-        "Coralogix",
-        "Diameter",
-        "GTPv2",
-        "SS7/TCAP",
       ],
     },
     {
@@ -361,6 +368,13 @@ export const site = {
     },
   ] satisfies EducationItem[],
   projects: [
+    {
+      name: "Community Hub",
+      description:
+        "A branded home for hobby communities that organise in one big WhatsApp group: chat stays in WhatsApp, while events, RSVPs, announcements and house rules live in the community's own themed web app. Multi-tenant, join with just a name, event maps with road routes, polls, installable PWA, Turkish/English UI.",
+      href: "https://platform.mehmetunubol.com/",
+      tech: ["Next.js", "PostgreSQL", "Neon", "Drizzle", "Better Auth", "MapLibre"],
+    },
     {
       name: "Gmail-to-Sheets Accounting Assistant",
       description:

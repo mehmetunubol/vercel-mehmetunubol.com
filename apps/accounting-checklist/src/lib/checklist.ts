@@ -171,7 +171,9 @@ const PAYMENT_ITEMS: ChecklistItemDef[] = [
     title: "Credit cards (kredi kartları)",
     icon: "card",
     fields: [],
-    hasFile: false,
+    // Statement PDFs — analysed to fill the cards below automatically.
+    hasFile: true,
+    fileLabel: "Kredi kartı ekstresi",
     repeatableKey: "creditCards",
     addEntryLabel: "Add card",
   },
@@ -405,6 +407,17 @@ const monthStateSchema = z.object({
   customExpenses: z.array(customExpenseSchema).default([]),
   creditCards: z.array(customExpenseSchema).default([]),
   summary: z.object({ fileId: z.string(), webViewLink: z.string() }).optional(),
+  // Payments: result of the last credit-card statement analysis. The full
+  // breakdown lives in Drive (data file); only the summary is kept here.
+  statement: z
+    .object({
+      analyzedAt: z.string(),
+      netKurus: z.number(),
+      warningCount: z.number(),
+      csv: z.object({ id: z.string(), webViewLink: z.string() }),
+      dataFileId: z.string(),
+    })
+    .optional(),
   // Keys set by the automated Gmail-attachment trigger, not typed by hand —
   // field keys as-is (e.g. "maliMusavirAmount"), repeatable entries as
   // "<repeatableKey>:<id>" (e.g. "creditCards:card-denizbank"). Cleared for a

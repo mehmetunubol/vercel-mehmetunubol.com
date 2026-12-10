@@ -59,6 +59,21 @@ job sources" panel in `src/app/jobs/job-sources.tsx`, form option lists in
      the description under "Links:" (HN shortens long link text).
    Rows missing an id, title or link are skipped; unparseable dates are
    stored as empty.
+   Every aggregator sync skips **remote postings limited to the US or
+   Canada** (`isNorthAmericaOnlyRemote()`, `src/lib/region-lock.ts`) and
+   deletes any such posting stored earlier, unless it has an `applications`
+   row. A posting counts as remote by its source (RemoteOK, Remotive,
+   Himalayas, Jobicy) or "remote" in its location or title; it counts as
+   limited when its location, title or the first 4000 characters of its
+   description say e.g. "Remote (US)", "US only", "US-based", "Canada only",
+   "Remote within North America", "must be based in the US", "authorized to
+   work in the United States", "US citizenship", "green card" or "security
+   clearance". Only uppercase "US"/"U.S."/"USA" counts as the country. It is
+   kept anyway when its location/title/first line, or the text within 150
+   characters of the restriction, names somewhere else (worldwide, anywhere,
+   global, Europe, EU, EMEA, UK, Turkey, LATAM, APAC, …). Non-remote postings
+   and tracked boards aren't filtered. The Sync button reports how many were
+   skipped; the cron reports it as `skippedNorthAmericaOnly`.
 3. **LinkedIn saved searches** — see the dedicated section below.
 4. **Paste a job** — you paste in a posting by hand (for job boards with no
    API, or a one-off you found on LinkedIn).
@@ -268,19 +283,35 @@ recent postings. If this ever gets rewritten, keep the filter ahead of any
 
 ## Auto-match against your CV
 
-**Currently disabled** (`MAX_AUTO_MATCHES_PER_RUN = 0` in
-`src/lib/auto-match.ts`) — Gemini's free-tier daily quota (see below) was
-being consumed by automatic matching on every sync before any manual button
-click got a chance at it. `autoMatchNewJobsForUser()` now returns
-immediately (`{matched: 0, skipped: "auto-match disabled"}`) without
-querying the database or calling Gemini. Gemini only runs when you click
-**Match against profile** or **Draft cover letter** on a job's page.
+Jobs are scored in batches: `matchJobsBatch()` (`src/lib/matching.ts`)
+sends `JOBS_PER_REQUEST` (8) postings in one Gemini request — descriptions
+cut to 3500 characters — and gets back a score, up to 4 strengths, up to 4
+gaps and a short summary per job, under the same location rules as a manual
+match. Results are matched back by index; a job the reply skips stays
+unscored.
 
-When enabled, a sync (board, aggregator, paste, or the daily cron) looks at
-jobs that pass your search preferences and don't already have a match score
-for your latest profile, and scores up to the configured cap of them against
-your most recent CV/profile using Gemini, saving the result. Raise
-`MAX_AUTO_MATCHES_PER_RUN` above 0 to turn it back on.
+`autoMatchNewJobsForUser()` (`src/lib/auto-match.ts`) takes the newest jobs
+that pass your search preferences and have no score for your latest profile,
+scores them batch by batch, and saves each score as a `matches` row. A run
+stops at its request cap, at its deadline, when every Gemini model's daily
+quota is used up, or when a batch returns no usable scores. It does nothing
+without search preferences or a profile.
+
+- **Daily**: the `/api/cron/cleanup-jobs` cron (08:00 UTC, an hour after the
+  fetch cron) runs it for every user with preferences, up to
+  `DAILY_RUN_MAX_REQUESTS` (8) requests — 64 jobs — and stops starting
+  batches 250s into the run. Results are in the cron's JSON
+  (`autoMatchResults`: matched, remaining, skipped reason).
+- **Score new jobs** (on `/jobs` and the dashboard, shown while jobs are
+  waiting) runs it now, up to `MANUAL_RUN_MAX_REQUESTS` (3) requests — 24
+  jobs — and reports how many were scored and how many are still waiting.
+- Syncs never score on their own.
+
+The **Sync & score** card's scoring line (`getScoringStatus()`) shows one
+of: a link to set search preferences (none saved), a link to add a profile
+(no CV yet), "Every job matching your preferences is scored", or the number
+of jobs waiting with the **Score new jobs** button. The count uses the same
+preference filter and no-score condition as the run.
 
 Each Gemini free-tier model is a hard **20 requests per day**
 (confirmed from a real 429 body's `quotaId:
@@ -317,10 +348,21 @@ which picks the active model and passes it into the caller's callback:
   API's own `retryDelay` when given, or a longer backoff than a transient
   503/network error would get otherwise, and does retry the same model.
 
-Scored jobs appear in the **"Recommended for you"** section at the top of
-`/jobs`, sorted by score.
+Scored jobs appear in the **"Recommended for you"** section on `/jobs`,
+sorted by score, with a score badge in the job list, and under **Top
+matches** on the dashboard.
 
 ## The job list on `/jobs`
+
+The page opens with a **Sync & score** card: one row per aggregator with its
+last sync time (amber if never or more than 48h ago), an `auto-sync off`
+label when the cron skips it, and its **Sync** button (which reports
+`Synced N jobs · skipped M remote US/Canada-only.`). **Sync all** syncs every
+aggregator in turn; one failing doesn't stop the others and the failures are
+named in the result. Below the header, a scoring line shows what's waiting
+to be scored, with **Score new jobs** (see "Auto-match against your CV"). Auto-sync toggles and tracked boards stay in the collapsible **Manage
+job sources** panel.
+
 
 The filtered list is paginated, 50 per page (`?page=` in the URL). A search
 box (`?q=`, matched against title/company/description) and a platform
@@ -334,11 +376,14 @@ one click. Both bulk-delete actions skip any job that already has an
 that also deletes jobs you are tracking (and your applications for them),
 but never jobs another user is tracking.
 
-Any job with an `applications` row — any status, including `discovered`,
-matching the "Tracked — &lt;status&gt;" badge on the job detail page — gets
-an "In application — &lt;status&gt;" tag here too, is shown dimmed, and sorts
-to the end of the list. This is computed in SQL so it holds across pages,
-not just within one page.
+Jobs you've applied to — your application is `applied`, `interviewing`,
+`rejected` or `offer` — are left out of the list, its count, and
+"Recommended for you"; they're on `/applications`. **Show applied jobs**
+(next to the count, `?applied=1`, kept by search and paging) brings them
+back; **Hide applied jobs** removes them again. Any job shown that has an
+`applications` row gets its status as a badge, is shown dimmed, and sorts
+to the end of the list. All of this is computed in SQL so it holds across
+pages, not just within one page.
 
 ## Errors on `/jobs`
 
@@ -362,6 +407,22 @@ to dim the page and show an indeterminate progress bar at the top — no extra
 state wiring, so it applies to every existing and future form on the page
 automatically.
 
+## Status bar (job page)
+
+Right under the job's title (when you have a profile), a status bar shows:
+
+- **✓ Mark as applied** while the job isn't tracked or its application is
+  still `discovered`/`matched`/`drafted`/`ready`; otherwise a badge with the
+  current status.
+- A **Status** dropdown that saves as soon as a status is picked.
+- Your latest match score, if any.
+
+Both use `setApplicationStatus()`: it updates your application's status
+(recording the change in the status history when it differs), or — when the
+job isn't tracked yet — creates the application against your latest profile
+(linked to your latest match for it, if any) with the chosen status and
+records that.
+
 ## How to apply (job page)
 
 A job whose description names e-mail addresses — or a Hacker News post with
@@ -377,9 +438,8 @@ links — shows a **How to apply** card (`extractApplyContacts()` in
   CV is attached by hand in the mail app.
 - Links in the text (up to 6), the ones that look like an application or
   careers page first; news.ycombinator.com links are left out.
-- **I sent it — mark as applied** sets a tracked application in
-  discovered/matched/drafted/ready to `applied` and records it in the
-  status history. Nothing is sent by the app.
+- **I sent it — mark as applied** does the same as the status bar's
+  **Mark as applied** (below). Nothing is sent by the app.
 
 ## Turning a job into a tracked application
 
@@ -444,8 +504,11 @@ entry rather than adding another), with your application status if tracked.
 Stats: **Jobs in pool** (all jobs in the shared table), **Active
 applications** (yours, excluding `rejected` and `offer`), **Matches scored**
 (yours). A **Pipeline** card lists your application count per status (only
-non-zero statuses) and links to `/applications`. **Sync status** lists every
-board, aggregator and your saved searches with the time since last sync:
+non-zero statuses) and links to `/applications`. **Top matches** lists up to
+8 jobs whose latest score is 60 or more and that aren't in your
+applications, best first. **Sync & score** is the same card as on `/jobs`
+(per-aggregator Sync, Sync all, Score new jobs). **Boards & LinkedIn** lists
+every tracked board and your saved searches with the time since last sync:
 green under 24h, amber under 72h, red otherwise or never. Sources the daily
 cron skips are muted and labelled `paused` (untracked board) or `auto-sync
 off`.
@@ -510,12 +573,14 @@ A second daily cron (`/api/cron/cleanup-jobs`, `0 8 * * *`, an hour after the
 fetch cron) deletes jobs that are:
 
 - older than **7 days** (by `discoveredAt`), **and**
-- never scored (no `matches` row), **and**
+- never scored **40 or more** (no `matches` row with `score >= 40` — unscored
+  jobs and jobs scored as a poor fit both qualify), **and**
 - never carried into an application (no `applications` row).
 
-Deleted jobs are recorded as `expired` dismissals (see above), and expired
-dismissal rows are pruned in the same run. Anything matched or applied-to is kept regardless of age — this only clears
-out stale, untouched postings so the `jobs` table doesn't grow forever. Same
+Their match rows go with them. Deleted jobs are recorded as `expired`
+dismissals (see above), and expired dismissal rows are pruned in the same
+run. Anything scored 40+ or applied-to is kept regardless of age. The same
+run then scores new jobs (see "Auto-match against your CV"). Same
 `CRON_SECRET` protection as the fetch cron.
 
 ## Everyday flow

@@ -37,6 +37,22 @@ Personal site/blog (mehmetunubol.com). Next.js 16 App Router, Tailwind 4.
   in `layout.tsx`). Vercel project is on the free Hobby plan by choice: no
   custom events (`track()` is Pro-only) and no paid analytics tools.
 
+## Scroll motion (homepage only) — `src/components/motion/`
+- `SmoothScroll`: Lenis wheel smoothing (touch stays native, off for
+  reduced motion, `#anchor` links glide).
+- `Glider` + `Stop`: the signature effect. Each section heading ends in a
+  `<Stop />` (its full stop); one glowing "signal" sits on the stop of the
+  heading you've reached and arcs to the next one with a short trail. A new
+  section only needs a `<Stop />` in its heading. Without JS / with reduced
+  motion the stops are plain solid dots.
+- `SplitReveal` (word-by-word headings; keep the spaces outside the
+  `.split-word` clip boxes or they collapse), `StatsStrip` (count-up
+  numbers from `site.stats` — facts from the CV only), `TimelineProgress`
+  (Experience line draws and dots light), `Magnetic` (CTA buttons lean
+  toward a mouse pointer).
+- Server HTML is always the final, static state; motion is layered on after
+  hydration and everything respects `prefers-reduced-motion`.
+
 ## WebGL background (homepage + blog index)
 - `src/components/wireframe-scene.tsx` — a single persistent Three.js/
   React Three Fiber scene: a morphing wireframe "brain" solid (icosahedron

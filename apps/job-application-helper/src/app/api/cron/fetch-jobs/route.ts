@@ -1,15 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { autoMatchNewJobsForUser } from "@/lib/auto-match";
 import { AGGREGATOR_IDS, isBoardSource } from "@/lib/ats/sources";
 import { fetchBoardJobs, syncAggregatorSource } from "@/lib/ats/sync";
 import { db } from "@/lib/db";
-import {
-  aggregatorSettings,
-  linkedinSavedSearches,
-  searchPreferences,
-  trackedBoards,
-} from "@/lib/db/schema";
+import { aggregatorSettings, linkedinSavedSearches, trackedBoards } from "@/lib/db/schema";
 import { removeClosedJobs, upsertJobs } from "@/lib/jobs";
 import { runSavedSearch } from "@/lib/linkedin";
 
@@ -28,7 +22,11 @@ async function isAggregatorAutoSyncEnabled(id: string): Promise<boolean> {
   return setting?.autoSyncEnabled ?? true; // no row yet = default on
 }
 
-type StepResult = number | { error: string } | { processed: number; incomplete: true };
+type StepResult =
+  | number
+  | { error: string }
+  | { processed: number; incomplete: true }
+  | { processed: number; skippedNorthAmericaOnly: number };
 
 /** Runs one sync target, turning a throw into an error entry so the rest of the run continues. */
 async function step(label: string, fn: () => Promise<StepResult>): Promise<StepResult> {
@@ -98,13 +96,5 @@ export async function GET(request: Request) {
     });
   }
 
-  const usersWithPrefs = await db
-    .select({ userId: searchPreferences.userId })
-    .from(searchPreferences);
-  const autoMatchResults: Record<string, unknown> = {};
-  for (const { userId } of usersWithPrefs) {
-    autoMatchResults[userId] = await autoMatchNewJobsForUser(userId);
-  }
-
-  return NextResponse.json({ ok: true, results, autoMatchResults });
+  return NextResponse.json({ ok: true, results });
 }

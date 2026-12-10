@@ -370,7 +370,7 @@ export function ChecklistItem({
                       placeholder="Amount"
                       value={entry.amount ?? ""}
                       onChange={(e) => onEntryChange(repeatableKey, entry.id, { amount: e.target.value })}
-                      className="w-24 shrink-0 rounded-md border border-border bg-transparent px-3 py-2 text-sm transition-colors duration-150 focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-28"
+                      className="w-32 shrink-0 rounded-md border border-border bg-transparent px-3 py-2 text-sm tabular-nums transition-colors duration-150 focus:border-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-36"
                     />
                     <input
                       type="date"
