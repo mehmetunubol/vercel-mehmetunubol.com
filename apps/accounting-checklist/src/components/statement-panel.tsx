@@ -1,11 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@repo/ui";
 import type { MonthState } from "@/lib/checklist";
 import type { StatementAnalysis } from "@/lib/statements/analysis";
 import { formatKurusTr } from "@/lib/statements/money";
 import { CATEGORIES } from "@/lib/statements/rules";
+import type { FileLink } from "@/lib/statements/history";
+
+// A month the aylik-ekstre-analizi skill reported on, shown when it hasn't
+// been analysed in the app.
+export type ImportedMonth = {
+  analysis: StatementAnalysis;
+  csv: FileLink;
+  summaryPdf?: FileLink;
+  rawStatements: FileLink[];
+};
+
+const linkClass = "text-accent underline decoration-accent/30 underline-offset-2 hover:decoration-accent";
 
 const tl = (kurus: number) => `₺${formatKurusTr(kurus)}`;
 
@@ -15,7 +27,8 @@ const select =
 export function StatementPanel({
   statement,
   statementCount,
-  details,
+  details: analysedDetails,
+  imported,
   analyzing,
   error,
   onAnalyze,
@@ -23,6 +36,7 @@ export function StatementPanel({
   statement: MonthState["statement"];
   statementCount: number;
   details: StatementAnalysis | null;
+  imported?: ImportedMonth | null;
   analyzing: boolean;
   error: string | null;
   onAnalyze: () => void;
@@ -31,17 +45,21 @@ export function StatementPanel({
   const [category, setCategory] = useState("");
   const [onlyInstallments, setOnlyInstallments] = useState(false);
   const [onlyReview, setOnlyReview] = useState(false);
+  // This app's own analysis wins; otherwise show the imported report.
+  const view = statement
+    ? { netKurus: statement.netKurus, csvLink: statement.csv.webViewLink, details: analysedDetails, imported: null }
+    : imported
+      ? { netKurus: imported.analysis.netKurus, csvLink: imported.csv.webViewLink, details: imported.analysis, imported }
+      : null;
+  const details = view?.details ?? null;
 
-  const transactions = useMemo(
-    () =>
-      (details?.transactions ?? []).filter(
-        (t) =>
-          (!card || t.kart === card) &&
-          (!category || t.kategori === category) &&
-          (!onlyInstallments || t.taksit) &&
-          (!onlyReview || t.review),
-      ),
-    [details, card, category, onlyInstallments, onlyReview],
+  // React Compiler memoizes this; no manual useMemo needed.
+  const transactions = (details?.transactions ?? []).filter(
+    (t) =>
+      (!card || t.kart === card) &&
+      (!category || t.kategori === category) &&
+      (!onlyInstallments || t.taksit) &&
+      (!onlyReview || t.review),
   );
   const filteredTotal = transactions.reduce((sum, t) => sum + t.tutarKurus, 0);
   const cardLabels = [...new Set((details?.transactions ?? []).map((t) => t.kart))];
@@ -72,22 +90,43 @@ export function StatementPanel({
         ) : null}
       </CardHeader>
 
-      {statement ? (
+      {view ? (
         <CardContent className="space-y-5">
+          {view.imported ? (
+            <p className="rounded-md bg-neutral-500/10 px-3 py-2 text-xs text-muted">
+              Imported from your monthly report (montly-credit-card-report). Analyse statements here to auto-fill the cards.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <div className="text-xs font-medium text-muted">Net spending this period</div>
-              <div className="text-xl font-semibold tabular-nums">{tl(statement.netKurus)}</div>
+              <div className="text-xl font-semibold tabular-nums">{tl(view.netKurus)}</div>
             </div>
-            <a
-              href={statement.csv.webViewLink}
-              target="_blank"
-              rel="noreferrer"
-              className="text-sm text-accent underline decoration-accent/30 underline-offset-2 hover:decoration-accent"
-            >
-              CSV (kategori kırılımı)
-            </a>
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+              {view.imported?.summaryPdf ? (
+                <a href={view.imported.summaryPdf.webViewLink} target="_blank" rel="noreferrer" className={linkClass}>
+                  Summary PDF
+                </a>
+              ) : null}
+              <a href={view.csvLink} target="_blank" rel="noreferrer" className={linkClass}>
+                CSV (kategori kırılımı)
+              </a>
+            </div>
           </div>
+          {view.imported && view.imported.rawStatements.length > 0 ? (
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted">Statements (ham ekstreler)</div>
+              <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                {view.imported.rawStatements.map((f) => (
+                  <li key={f.webViewLink}>
+                    <a href={f.webViewLink} target="_blank" rel="noreferrer" className={linkClass}>
+                      {f.name}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {!details ? (
             <p className="text-sm text-muted">Loading breakdown…</p>
@@ -171,8 +210,8 @@ export function StatementPanel({
                         <span className={`shrink-0 tabular-nums ${t.tutarKurus < 0 ? "text-accent" : ""}`}>{tl(t.tutarKurus)}</span>
                       </div>
                       <div className="text-xs text-muted">
-                        {t.tarih} · {t.kart} · {t.kategori}
-                        {t.taksit ? ` · taksit ${t.taksit}` : ""}
+                        {/* Older report CSVs have no date column — skip empty parts. */}
+                        {[t.tarih, t.kart, t.kategori, t.taksit ? `taksit ${t.taksit}` : ""].filter(Boolean).join(" · ")}
                       </div>
                       {t.review ? <div className="text-xs text-amber-700 dark:text-amber-300">Check: {t.review}</div> : null}
                     </li>

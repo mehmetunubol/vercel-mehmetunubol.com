@@ -265,6 +265,51 @@ export async function readJsonFileById(accessToken: string, fileId: string): Pro
   return res.data;
 }
 
+export type DriveEntry = { id: string; name: string; mimeType: string; modifiedTime: string; webViewLink: string };
+
+// Read-only listing (works across the whole Drive with drive.readonly).
+export async function listFolderChildren(accessToken: string, folderId: string): Promise<DriveEntry[]> {
+  const drive = driveClient(accessToken);
+  const out: DriveEntry[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await drive.files.list({
+      q: `'${folderId}' in parents and trashed=false`,
+      fields: "nextPageToken, files(id, name, mimeType, modifiedTime, webViewLink)",
+      pageSize: 1000,
+      pageToken,
+      spaces: "drive",
+    });
+    for (const f of res.data.files ?? []) {
+      if (f.id && f.name) {
+        out.push({
+          id: f.id,
+          name: f.name,
+          mimeType: f.mimeType ?? "",
+          modifiedTime: f.modifiedTime ?? "",
+          webViewLink: f.webViewLink ?? "",
+        });
+      }
+    }
+    pageToken = res.data.nextPageToken ?? undefined;
+  } while (pageToken);
+  return out;
+}
+
+export async function findFoldersByName(accessToken: string, name: string): Promise<string[]> {
+  const res = await driveClient(accessToken).files.list({
+    q: `name='${name.replace(/'/g, "\\'")}' and mimeType='${FOLDER_MIME}' and trashed=false`,
+    fields: "files(id)",
+    spaces: "drive",
+  });
+  return (res.data.files ?? []).flatMap((f) => (f.id ? [f.id] : []));
+}
+
+export async function downloadText(accessToken: string, fileId: string): Promise<string> {
+  const res = await driveClient(accessToken).files.get({ fileId, alt: "media" }, { responseType: "text" });
+  return String(res.data);
+}
+
 export async function uploadFile(
   accessToken: string,
   monthFolderId: string,

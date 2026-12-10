@@ -5,7 +5,8 @@ import { MonthPicker } from "@/components/month-picker";
 import { ChecklistItem, type ReportLinking } from "@/components/checklist-item";
 import { DefaultsPanel } from "@/components/defaults-panel";
 import { PaymentsTotals } from "@/components/payments-totals";
-import { StatementPanel } from "@/components/statement-panel";
+import { StatementPanel, type ImportedMonth } from "@/components/statement-panel";
+import { SpendingTrend, type TrendState } from "@/components/spending-trend";
 import type { StatementAnalysis } from "@/lib/statements/analysis";
 import { applyStatementAnalysis } from "@/lib/statements/autofill";
 import {
@@ -37,6 +38,13 @@ import {
   removeLinksTo,
   type ChecklistFile,
 } from "@/lib/files";
+
+function historyError(code: string | undefined, status: number | undefined): string {
+  if (code === "needs_reauth") {
+    return "To import your monthly reports, the app needs read-only access to your Drive — sign out and sign back in once to allow it.";
+  }
+  return describeHttpError("load the spending history", status);
+}
 
 const GMAIL_ERROR_MESSAGES: Record<string, string> = {
   gmail_scope: "Gmail access isn't granted yet — sign out and sign back in once to allow creating drafts.",
@@ -77,6 +85,9 @@ export function ChecklistApp() {
   const [invoicesError, setInvoicesError] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [statementError, setStatementError] = useState<{ month: string; text: string } | null>(null);
+  const [trend, setTrend] = useState<TrendState>({ status: "loading" });
+  const [trendVersion, refreshTrend] = useReducer((n: number) => n + 1, 0);
+  const [imported, setImported] = useState<{ month: string; data: ImportedMonth | null } | null>(null);
   // Full breakdown of an analysed month, loaded from Drive by data file id.
   const [statementDetails, setStatementDetails] = useState<{ id: string; analysis: StatementAnalysis } | null>(null);
   // Failed background saves, per queue — drives the "not saved" banner.
@@ -176,6 +187,50 @@ export function ChecklistApp() {
       cancelled = true;
     };
   }, [statementFileId, month]);
+
+  // Month-by-month history for the trend (the skill's reports + months
+  // analysed here). Refetched after an analysis.
+  useEffect(() => {
+    if (checklist !== "payments") return;
+    let cancelled = false;
+    fetch("/api/statements/history")
+      .then(async (res) => {
+        const body = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (res.ok && body) setTrend({ status: "ready", skillFolderFound: body.skillFolderFound, months: body.months });
+        else setTrend({ status: "error", message: historyError(body?.error, res.status) });
+      })
+      .catch(() => {
+        if (!cancelled) setTrend({ status: "error", message: historyError(undefined, undefined) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [checklist, trendVersion]);
+
+  // A month not analysed here shows the skill's report for it, if any.
+  const showImported = checklist === "payments" && state !== null && !state.months[month]?.statement;
+  useEffect(() => {
+    if (!showImported) return;
+    let cancelled = false;
+    fetch(`/api/statements/history?month=${month}`)
+      .then(async (res) => {
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        if (cancelled) return;
+        setImported({
+          month,
+          data: body?.analysis
+            ? { analysis: body.analysis, csv: body.csv, summaryPdf: body.summaryPdf, rawStatements: body.rawStatements ?? [] }
+            : null,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setImported({ month, data: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showImported, month]);
 
   // Loads another checklist's state into the store if it isn't there yet
   // (e.g. Report, while working on Invoices). Null if it can't be loaded.
@@ -534,6 +589,7 @@ export function ChecklistApp() {
         return result.month;
       }, target);
       setStatementDetails({ id: dataFileId, analysis });
+      refreshTrend();
       if (kept.length > 0) {
         setStatementError({
           month: target.month,
@@ -841,9 +897,11 @@ export function ChecklistApp() {
           }
           analyzing={analyzing}
           error={statementError?.month === month ? statementError.text : null}
+          imported={imported?.month === month ? imported.data : null}
           onAnalyze={() => void handleAnalyzeStatements()}
         />
       ) : null}
+      {checklist === "payments" ? <SpendingTrend trend={trend} selectedMonth={month} onSelectMonth={setMonth} /> : null}
       {checklist === "payments" ? (
         <PaymentsTotals
           incomingError={invoicesError}

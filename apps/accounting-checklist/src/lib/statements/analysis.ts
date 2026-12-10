@@ -133,17 +133,35 @@ export function buildAnalysis(raw: Extraction, donem: string): StatementAnalysis
     banks.push({ bank: bank.key, appCardId: bank.appCardId, dueDate, balanceKurus, netKurus });
   }
 
-  const netKurus = transactions.reduce((sum, t) => sum + t.tutarKurus, 0);
-  const byCategory = new Map<Category, number>();
-  for (const t of transactions) byCategory.set(t.kategori, (byCategory.get(t.kategori) ?? 0) + t.tutarKurus);
-  const categories = [...byCategory.entries()]
-    .map(([kategori, kurus]) => ({ kategori, kurus, pct: netKurus === 0 ? 0 : Math.round((kurus / netKurus) * 1000) / 10 }))
-    .sort((a, b) => b.kurus - a.kurus);
+  const { netKurus, categories } = summarize(transactions);
 
   const reviewCount = transactions.filter((t) => t.review).length;
   if (reviewCount > 0) warnings.push(`${reviewCount} transaction(s) need a quick check (marked in the list).`);
 
   return { donem, banks, cards, categories, transactions, netKurus, warnings };
+}
+
+// Totals shared by both sources (Gemini analysis and imported CSVs), so
+// they always add up the same way.
+export function summarize(transactions: Transaction[]): {
+  netKurus: number;
+  byCard: { label: string; netKurus: number }[];
+  categories: StatementAnalysis["categories"];
+} {
+  const netKurus = transactions.reduce((sum, t) => sum + t.tutarKurus, 0);
+  const byCategory = new Map<Category, number>();
+  const byCard = new Map<string, number>();
+  for (const t of transactions) {
+    byCategory.set(t.kategori, (byCategory.get(t.kategori) ?? 0) + t.tutarKurus);
+    byCard.set(t.kart, (byCard.get(t.kart) ?? 0) + t.tutarKurus);
+  }
+  return {
+    netKurus,
+    byCard: [...byCard.entries()].map(([label, kurus]) => ({ label, netKurus: kurus })).sort((a, b) => b.netKurus - a.netKurus),
+    categories: [...byCategory.entries()]
+      .map(([kategori, kurus]) => ({ kategori, kurus, pct: netKurus === 0 ? 0 : Math.round((kurus / netKurus) * 1000) / 10 }))
+      .sort((a, b) => b.kurus - a.kurus),
+  };
 }
 
 // Same contract as the skill's YYYY-MM_kategori_kirilimi.csv.
