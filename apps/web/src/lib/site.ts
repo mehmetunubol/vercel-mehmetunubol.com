@@ -199,7 +199,7 @@ export const site = {
   experience: [
     {
       company: "DeparSoft",
-      role: "Test & Integration Engineer",
+      role: "Software Engineer",
       period: "Oct 2026 — Present",
       location: "Remote",
       tag: "Part-time Contract",
