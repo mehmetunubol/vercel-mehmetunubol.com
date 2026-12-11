@@ -17,8 +17,9 @@ under `~/workspace`) — the compose file references `yt-note-agent` via
   app's `.env.example`. Google OAuth redirect URI must be
   `http://localhost:3002/api/auth/callback/google`. This compose file loads
   the env file via `env_file`, it does not create it.
-- `yt-note-agent/.env` populated with real secrets (`GEMINI_API_KEY`, `EMAIL`,
-  `EMAIL_PASS`, etc.) — see that repo's `SETUP.md`. This compose file loads
+- `yt-note-agent/.env` populated with real secrets (`GEMINI_API_KEY`,
+  `GITHUB_TOKEN`, `APP_PASSWORD`, optionally `EMAIL`/`EMAIL_PASS`) — see that
+  repo's `SETUP.md` and `.env.example`. This compose file loads
   it via `env_file`, it does not create it.
 
 ## Run
@@ -38,10 +39,19 @@ First run installs pnpm deps inside the container (isolated from your host
 node_modules may be built for macOS) — expect it to take a minute before the
 site is reachable. Subsequent runs are fast.
 
-Publishing a post from the yt-note-agent UI writes straight into
-`apps/web/content/blog` on your host (bind-mounted into the yt-note-agent
-container at `/blog-content`), so it shows up on the running site without
-any extra step.
+Publishing from the yt-note-agent UI works in one of two modes, picked by
+`yt-note-agent/.env`:
+
+- **`GITHUB_TOKEN` set (recommended):** the post is committed straight to
+  this repo's `master` branch through the GitHub API and Vercel deploys it.
+  Run `git pull` here to see it on the local site. The `BLOG_CONTENT_PATH`
+  mount below is then unused.
+- **No token:** the post is written into `apps/web/content/blog` on your
+  host (bind-mounted into the container at `/blog-content`), so it shows up
+  on the running site at once; commit and push it yourself to go live.
+
+Don't mix the two for the same post: a file written locally *and* committed
+via the API makes `git pull` refuse to overwrite the untracked copy.
 
 ## Stop
 
