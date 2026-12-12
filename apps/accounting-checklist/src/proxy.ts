@@ -10,5 +10,7 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/((?!api/auth|login|screenshots|_next/static|_next/image|favicon.ico|$).*)"],
+  // The manifest and icons must load before sign-in, or "Add to Home Screen"
+  // gets the login redirect instead and installs without a name or icon.
+  matcher: ["/((?!api/auth|login|screenshots|_next/static|_next/image|favicon.ico|manifest.webmanifest|icons/|$).*)"],
 };
