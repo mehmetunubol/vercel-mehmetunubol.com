@@ -602,3 +602,14 @@ non-drag alternative. Both call the same server action
 (`updateApplicationStatus` in `src/app/applications/page.tsx`) and update the
 card optimistically (`src/components/kanban-board.tsx`); on failure the move
 is rolled back and an inline error is shown.
+
+## Installing on a phone (PWA)
+The app ships a web app manifest (`src/app/manifest.ts`, served at
+`/manifest.webmanifest`) and icons in `public/icons/`, so it can be added to
+a home screen and opens full-screen (standalone) at `/dashboard`.
+- iOS Safari: Share → Add to Home Screen.
+- Android Chrome: menu → Install app (or Add to Home screen).
+
+The manifest and icons are public (excluded from the auth proxy matcher).
+There's no service worker: nothing is cached offline, and every page still
+needs network and a signed-in session.
