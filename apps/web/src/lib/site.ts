@@ -369,11 +369,11 @@ export const site = {
   ] satisfies EducationItem[],
   projects: [
     {
-      name: "Community Hub",
+      name: "Commoboard",
       description:
-        "A branded home for hobby communities that organise in one big WhatsApp group: chat stays in WhatsApp, while events, RSVPs, announcements and house rules live in the community's own themed web app. Multi-tenant, join with just a name, event maps with road routes, polls, installable PWA, Turkish/English UI.",
-      href: "https://platform.mehmetunubol.com/",
-      tech: ["Next.js", "PostgreSQL", "Neon", "Drizzle", "Better Auth", "MapLibre"],
+        "Commoboard: a white-label board for hobby communities that organise in a big WhatsApp group. Chat stays in WhatsApp; events, RSVPs, announcements, polls and house rules live in the community's own branded web app, with a native iOS/Android app on the way. Multi-tenant on subdomains or the community's own domain, join with just a name, event maps with road routes, installable PWA, Turkish/English UI, and a platform panel for packages, pricing and usage. Live demos: demo-motosiklet.commoboard.com and demo-kosu.commoboard.com.",
+      href: "https://commoboard.com/",
+      tech: ["Next.js", "TypeScript", "PostgreSQL", "Drizzle", "Better Auth", "Expo", "MapLibre"],
     },
     {
       name: "Gmail-to-Sheets Accounting Assistant",
