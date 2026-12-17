@@ -1,17 +1,24 @@
 import type { MetadataRoute } from "next";
 import { siteUrl } from "@/lib/seo";
 import { getAllPosts, getCategories } from "@/lib/blog";
+import { homePath } from "@/lib/i18n";
+
+const homeLanguages = {
+  en: siteUrl,
+  tr: new URL(homePath.tr, siteUrl).toString(),
+};
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date();
 
   const staticEntries: MetadataRoute.Sitemap = [
-    {
-      url: siteUrl,
+    ...(["en", "tr"] as const).map((locale) => ({
+      url: new URL(homePath[locale], siteUrl).toString().replace(/\/$/, ""),
       lastModified,
-      changeFrequency: "monthly",
-      priority: 1,
-    },
+      changeFrequency: "monthly" as const,
+      priority: locale === "en" ? 1 : 0.9,
+      alternates: { languages: homeLanguages },
+    })),
     {
       url: `${siteUrl}/blog`,
       lastModified,

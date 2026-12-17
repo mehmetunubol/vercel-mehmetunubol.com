@@ -7,8 +7,8 @@
 
 /* Map the app's next/font variables onto the shared font tokens. */
 @theme inline {
-  --font-sans: var(--font-sans-app), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-mono-app), ui-monospace, monospace;
+  --font-sans: var(--font-sans-app-ext), var(--font-sans-app), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono-app-ext), var(--font-mono-app), ui-monospace, monospace;
 }
 
 /* App brand: extend the shared preset with an engineer-flavored palette.

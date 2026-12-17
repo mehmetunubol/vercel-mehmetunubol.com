@@ -14,7 +14,10 @@ export async function generateStaticParams() {
 export async function generateMetadata({ params }: PageProps<"/blog/[category]">) {
   const { category } = await params;
   const match = getCategories().find((c) => c.category === category);
-  return { title: match ? match.label : "Category not found" };
+  return {
+    title: match ? match.label : "Category not found",
+    alternates: { canonical: `/blog/${category}` },
+  };
 }
 
 export default async function BlogCategoryPage({ params }: PageProps<"/blog/[category]">) {

@@ -1,14 +1,19 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { site } from "@/lib/site";
+import type { ExperienceItem, ProjectItem } from "@/lib/site";
 
 const FOCUS_TECH_LIMIT = 6;
 
-export function CurrentFocusCard() {
-  const current = site.experience[0];
-  const shipped = site.projects.find((project) => project.href?.startsWith("http"));
-
+export function CurrentFocusCard({
+  current,
+  shipped,
+  labels,
+}: {
+  current: ExperienceItem | undefined;
+  shipped: ProjectItem | undefined;
+  labels: { currently: string; recentlyShipped: string };
+}) {
   if (!current) return null;
 
   return (
@@ -18,7 +23,9 @@ export function CurrentFocusCard() {
       className="w-full min-w-0 max-w-full rounded-xl border border-border bg-surface p-5 shadow-card sm:max-w-md sm:p-6"
     >
       <div className="flex items-center justify-between gap-3">
-        <span className="font-mono text-xs uppercase tracking-widest text-accent">Currently</span>
+        <span className="font-mono text-xs uppercase tracking-widest text-accent">
+          {labels.currently}
+        </span>
         <span className="font-mono text-xs text-muted">{current.period}</span>
       </div>
 
@@ -47,7 +54,7 @@ export function CurrentFocusCard() {
       {shipped ? (
         <div className="mt-5 border-t border-border pt-4">
           <span className="font-mono text-xs uppercase tracking-widest text-accent-2">
-            Recently shipped
+            {labels.recentlyShipped}
           </span>
           <a
             href={shipped.href}

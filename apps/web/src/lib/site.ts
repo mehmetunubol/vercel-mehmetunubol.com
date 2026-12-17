@@ -38,6 +38,12 @@ export interface SocialLink {
   href: string;
 }
 
+export interface StatItem {
+  value: number;
+  suffix?: string;
+  label: string;
+}
+
 export interface CertificateItem {
   name: string;
   issuer: string;
@@ -459,3 +465,30 @@ export const site = {
     { label: "LinkedIn", href: "https://www.linkedin.com/in/mehmet-unubol" },
   ] satisfies SocialLink[],
 } as const;
+
+
+/** The shape of the profile content, widened from the `as const` literal so a
+ * translated copy (see `site-tr.ts`) can share it. */
+export interface SiteData {
+  name: string;
+  title: string;
+  resumeTitle: string;
+  tagline: string;
+  location: string;
+  locality: string;
+  country: string;
+  email: string;
+  summary: string;
+  availability: string;
+  stats: readonly StatItem[];
+  nav: readonly NavItem[];
+  skills: readonly string[];
+  skillGroups: readonly SkillGroup[];
+  activeSkills: readonly string[];
+  languages: readonly string[];
+  certificates: readonly CertificateItem[];
+  experience: readonly ExperienceItem[];
+  education: readonly EducationItem[];
+  projects: readonly ProjectItem[];
+  socials: readonly SocialLink[];
+}

@@ -1,11 +1,13 @@
-import { site } from "@/lib/site";
+import { getSite, homePath, htmlLang, type Locale } from "@/lib/i18n";
 import { siteUrl } from "@/lib/seo";
 
 /**
  * JSON-LD structured data (schema.org) describing the person and the site.
  * Helps search engines build a rich, accurate knowledge panel for the name.
  */
-export function StructuredData() {
+export function StructuredData({ locale = "en" }: { locale?: Locale }) {
+  const site = getSite(locale);
+  const pageUrl = new URL(homePath[locale], siteUrl).toString().replace(/\/$/, "");
   const graph = [
     {
       "@type": "Person",
@@ -31,11 +33,11 @@ export function StructuredData() {
     },
     {
       "@type": "WebSite",
-      "@id": `${siteUrl}/#website`,
-      url: siteUrl,
+      "@id": `${pageUrl}/#website`,
+      url: pageUrl,
       name: `${site.name} — ${site.title}`,
       description: site.summary,
-      inLanguage: "en",
+      inLanguage: htmlLang[locale],
       publisher: { "@id": `${siteUrl}/#person` },
     },
   ];

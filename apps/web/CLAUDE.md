@@ -20,8 +20,8 @@ Personal site/blog (mehmetunubol.com). Next.js 16 App Router, Tailwind 4.
 - `PROFILE_API_SECRET` must match between this app's Vercel env and
   whatever service calls `/api/profile` — a missing/mismatched value here
   is a silent 401, not an error in the caller.
-- Fonts are IBM Plex Sans/Mono (`layout.tsx`, CSS vars `--font-sans-app`/
-  `--font-mono-app`), not the Next.js default Geist pairing.
+- Fonts are IBM Plex Sans/Mono (`app/fonts.ts`, CSS vars `--font-sans-app`/
+  `--font-mono-app`, plus `-ext` latin-ext variants), not the Next.js default Geist pairing.
 - Accent color is two-hue by design: `--color-accent` (warm amber, primary
   interactive elements) + `--color-accent-2` (cool blue, used sparingly —
   e.g. "Recently shipped" link, active-skill tags) — see
@@ -32,9 +32,35 @@ Personal site/blog (mehmetunubol.com). Next.js 16 App Router, Tailwind 4.
   groups, Education/Certifications, Contact panel, blog post-listing
   cards, disclosure banners). Don't default new content to `.glass`.
 
+## Languages (English `/`, Turkish `/tr`)
+- Two root layouts via route groups: `app/(en)/layout.tsx` (homepage `/`,
+  blog) and `app/(tr)/layout.tsx` (`/tr`), both rendering
+  `components/root-document.tsx` with their own `<html lang>`. There is no
+  `app/layout.tsx`; unmatched URLs use `app/global-not-found.tsx`
+  (`experimental.globalNotFound` in `next.config.ts`). Switching languages
+  is a full page load (different root layouts) — that's expected.
+- The homepage body is `components/home-page.tsx` (`<HomePage locale>`).
+  Content comes from `getSite(locale)` in `lib/i18n.ts`: `site.ts` plus the
+  Turkish wording in `lib/site-tr.ts` (keyed by company/degree/project name;
+  missing keys fall back to English). Interface strings are `ui[locale]` in
+  `lib/i18n.ts`. Role titles, tech names, certificates stay English.
+- The blog, the CV download, `/api/profile` and the CV generator are
+  English-only. `SiteHeader` derives the locale from the path; the EN/TR
+  switcher links between the two homepages.
+- SEO: hreflang alternates are set on the two homepages only
+  (`homeAlternates` in `lib/metadata.ts`; blog pages set their own
+  canonical), the sitemap lists `/tr` with alternates, and each language
+  has its own OG image (`lib/og-image.tsx`).
+- Fonts: the vendored "latin" IBM Plex files have no ğ Ğ ş Ş İ, so
+  `app/fonts.ts` adds the fontsource "latin-ext" files as separate,
+  unicode-range-limited families listed first in the font stacks
+  (`globals.css`). Don't drop them — Turkish text would fall back to a
+  system font. Lowercase Turkish text with CSS `lowercase` (follows `lang`),
+  not `toLowerCase()`.
+
 ## Analytics
 - Vercel Web Analytics + Speed Insights (`<Analytics />`, `<SpeedInsights />`
-  in `layout.tsx`). Vercel project is on the free Hobby plan by choice: no
+  in `components/root-document.tsx`). Vercel project is on the free Hobby plan by choice: no
   custom events (`track()` is Pro-only) and no paid analytics tools.
 
 ## Scroll motion (homepage only) — `src/components/motion/`
@@ -81,7 +107,7 @@ Personal site/blog (mehmetunubol.com). Next.js 16 App Router, Tailwind 4.
   the scene becomes invisible even though it's rendering correctly
   underneath — this bit us twice (homepage, then blog) before landing
   here as a standing rule.
-- Currently wired up: homepage (`page.tsx`, `sectionIds` = the 5 section
+- Currently wired up: homepage (`components/home-page.tsx`, `sectionIds` = the 5 section
   ids) and `/blog` index (`sectionIds` = category ids, each category
   rendered as a real `<section id={category}>` so scrolling past it
   morphs the shape).

@@ -5,11 +5,14 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Header, ScrollProgress, ThemeToggle, cn } from "@repo/ui";
-import { site } from "@/lib/site";
+import { getSite, homePath, htmlLang, localeFromPath, ui, type Locale } from "@/lib/i18n";
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const isHome = pathname === "/";
+  const locale = localeFromPath(pathname);
+  const site = getSite(locale);
+  const home = homePath[locale];
+  const isHome = pathname === home;
   const [activeSection, setActiveSection] = useState<string>("");
 
   useEffect(() => {
@@ -32,7 +35,7 @@ export function SiteHeader() {
       if (el) observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [isHome]);
+  }, [isHome, site.nav]);
 
   return (
     <>
@@ -40,7 +43,7 @@ export function SiteHeader() {
       <Header
         className="print:hidden bg-background/50 backdrop-blur-xl"
         brand={
-          <Link href="/" className="group flex items-center gap-2 font-mono text-sm">
+          <Link href={home} className="group flex items-center gap-2 font-mono text-sm">
             <span className="grid h-6 w-6 place-items-center rounded bg-accent text-xs font-bold text-accent-foreground transition-transform group-hover:-rotate-6">
               M
             </span>
@@ -50,8 +53,8 @@ export function SiteHeader() {
         }
         nav={site.nav.map((item, index) => {
           const isAnchor = item.href.startsWith("#");
-          // Anchor links only resolve on the homepage; elsewhere, route back to "/" first.
-          const href = isAnchor ? (isHome ? item.href : `/${item.href}`) : item.href;
+          // Anchor links only resolve on the homepage; elsewhere, route back to it first.
+          const href = isAnchor ? (isHome ? item.href : `${home}${item.href}`) : item.href;
           const isActive = isAnchor
             ? isHome && activeSection === item.href.replace("#", "")
             : pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -84,8 +87,34 @@ export function SiteHeader() {
             </Link>
           );
         })}
-        actions={<ThemeToggle />}
+        actions={
+          <div className="flex items-center gap-1">
+            <LanguageSwitch current={locale} />
+            <ThemeToggle />
+          </div>
+        }
       />
     </>
+  );
+}
+
+/**
+ * Links to the homepage in the other language. A plain <a>, not <Link>: each
+ * language has its own root layout, so switching is a full page load anyway.
+ */
+function LanguageSwitch({ current }: { current: Locale }) {
+  const target: Locale = current === "tr" ? "en" : "tr";
+  const t = ui[current];
+  return (
+    <a
+      href={homePath[target]}
+      hrefLang={htmlLang[target]}
+      lang={htmlLang[target]}
+      aria-label={t.switchToLabel}
+      title={t.switchToLabel}
+      className="inline-flex h-8 items-center rounded-md px-2 font-mono text-xs text-muted transition-colors hover:bg-neutral-100 hover:text-foreground dark:hover:bg-neutral-800"
+    >
+      {t.switchTo}
+    </a>
   );
 }
