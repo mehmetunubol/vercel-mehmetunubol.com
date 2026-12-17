@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
   // Compile the shared, source-only UI package (JIT) as part of this app.
   transpilePackages: ["@repo/ui"],
   poweredByHeader: false,
+  experimental: {
+    // The app has two root layouts (app/(en) and app/(tr)), so there is no
+    // single layout to build a 404 page from; app/global-not-found.tsx is it.
+    globalNotFound: true,
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

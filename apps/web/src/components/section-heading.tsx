@@ -13,7 +13,8 @@ export function SectionHeading({ index, title }: SectionHeadingProps) {
       <Reveal>
         <span className="font-mono text-xs tracking-wide text-accent">
           {index}
-          <span className="text-muted"> / {title.toLowerCase()}</span>
+          {/* CSS lowercase follows the page's lang (Turkish İ → i), toLowerCase() doesn't. */}
+          <span className="text-muted lowercase"> / {title}</span>
         </span>
       </Reveal>
       <div className="flex items-center gap-4">

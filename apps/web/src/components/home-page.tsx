@@ -11,36 +11,46 @@ import { SplitReveal } from "@/components/motion/split-reveal";
 import { StatsStrip } from "@/components/motion/stats-strip";
 import { TimelineProgress } from "@/components/motion/timeline-progress";
 import { Magnetic } from "@/components/motion/magnetic";
-import { site } from "@/lib/site";
+import { getSite, ui, type Locale } from "@/lib/i18n";
+import type { SiteData } from "@/lib/site";
+import { withUtm } from "@/lib/utm";
 import { getSkillUsage, isActiveSkill } from "@/lib/skill-usage";
 
-const HERO_ROLES = [site.title, ...site.skills] as const;
+type Strings = (typeof ui)[Locale];
 
-export default function Home() {
+interface SectionProps {
+  site: SiteData;
+  t: Strings;
+}
+
+export function HomePage({ locale }: { locale: Locale }) {
+  const site = getSite(locale);
+  const t = ui[locale];
   return (
     <SiteBackground sectionIds={["about", "experience", "skills", "projects", "contact"]}>
-      <Shell className="bg-transparent" header={<SiteHeader />} footer={<SiteFooter />}>
+      <Shell
+        className="bg-transparent"
+        header={<SiteHeader />}
+        footer={<SiteFooter locale={locale} />}
+      >
         <SmoothScroll />
         <Glider />
         <div className="flex flex-col gap-28 sm:gap-36">
-          <HeroSection />
+          <HeroSection site={site} t={t} />
           <StatsStrip
-            stats={[
-              ...site.stats,
-              { value: site.projects.length, label: "personal and AI projects built" },
-            ]}
+            stats={[...site.stats, { value: site.projects.length, label: t.projectsStat }]}
           />
-          <ExperienceSection />
-          <SkillsSection />
-          <ProjectsSection />
-          <ContactSection />
+          <ExperienceSection site={site} t={t} />
+          <SkillsSection site={site} t={t} />
+          <ProjectsSection site={site} t={t} />
+          <ContactSection site={site} t={t} />
         </div>
       </Shell>
     </SiteBackground>
   );
 }
 
-function HeroSection() {
+function HeroSection({ site, t }: SectionProps) {
   return (
     <section id="about" className="scroll-mt-24 pt-6 sm:pt-10">
       <div className="grid min-w-0 items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-12">
@@ -60,7 +70,7 @@ function HeroSection() {
               <span className="text-accent">const</span> role ={" "}
               <span className="text-foreground">
                 &quot;
-                <RotatingWord words={HERO_ROLES} />
+                <RotatingWord words={[site.title, ...site.skills]} />
                 &quot;
               </span>
             </p>
@@ -86,7 +96,7 @@ function HeroSection() {
                   href={`mailto:${site.email}`}
                   className="group inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-5 text-sm font-medium text-accent-foreground shadow-lg shadow-transparent transition-shadow duration-300 hover:shadow-accent/40"
                 >
-                  Get in touch
+                  {t.getInTouch}
                   <span aria-hidden className="transition-transform group-hover:translate-x-0.5">
                     &rarr;
                   </span>
@@ -104,9 +114,10 @@ function HeroSection() {
                 <a
                   href="/MehmetUnubol_CV.pdf"
                   download
+                  title={t.downloadCvTitle}
                   className="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-border px-5 text-sm font-medium transition-colors hover:border-accent/40 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                 >
-                  Download CV
+                  {t.downloadCv}
                   <span aria-hidden>↓</span>
                 </a>
               </Magnetic>
@@ -125,17 +136,21 @@ function HeroSection() {
         </div>
 
         <Reveal delayMs={200} className="min-w-0 w-full lg:justify-self-end">
-          <CurrentFocusCard />
+          <CurrentFocusCard
+            current={site.experience[0]}
+            shipped={site.projects.find((project) => project.href?.startsWith("http"))}
+            labels={{ currently: t.currently, recentlyShipped: t.recentlyShipped }}
+          />
         </Reveal>
       </div>
     </section>
   );
 }
 
-function ExperienceSection() {
+function ExperienceSection({ site, t }: SectionProps) {
   return (
     <section id="experience" className="flex scroll-mt-24 flex-col gap-10">
-      <SectionHeading index="01" title="Experience" />
+      <SectionHeading index="01" title={t.experience} />
       <div className="relative flex flex-col gap-3 border-l border-border pl-6 sm:pl-8">
         <TimelineProgress />
         {site.experience.map((job, index) => {
@@ -172,7 +187,7 @@ function ExperienceSection() {
                   <div className="flex items-center gap-3">
                     {hasDetails ? (
                       <span className="hidden font-mono text-[0.65rem] text-muted/60 md:inline md:group-hover:hidden md:group-focus-within:hidden">
-                        details ↓
+                        {t.details}
                       </span>
                     ) : null}
                     <span className="font-mono text-xs text-muted">{job.period}</span>
@@ -221,10 +236,10 @@ function ExperienceSection() {
   );
 }
 
-function SkillsSection() {
+function SkillsSection({ site, t }: SectionProps) {
   return (
     <section id="skills" className="flex scroll-mt-24 flex-col gap-10">
-      <SectionHeading index="02" title="Skills" />
+      <SectionHeading index="02" title={t.skills} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {site.skillGroups.map((group, index) => (
@@ -265,7 +280,7 @@ function SkillsSection() {
 
       <Reveal>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-muted">languages:</span>
+          <span className="font-mono text-xs text-muted">{t.languages}</span>
           {site.languages.map((language) => (
             <Badge key={language} variant="outline">
               {language}
@@ -278,7 +293,9 @@ function SkillsSection() {
         <Reveal>
           <div className="h-full rounded-lg border border-border bg-surface">
             <div className="flex flex-col gap-5 p-6">
-              <h3 className="font-mono text-xs uppercase tracking-widest text-accent">Education</h3>
+              <h3 className="font-mono text-xs uppercase tracking-widest text-accent">
+                {t.education}
+              </h3>
               <div className="flex flex-col gap-5">
                 {site.education.map((edu) => (
                   <div key={edu.degree} className="flex flex-col gap-1">
@@ -299,7 +316,7 @@ function SkillsSection() {
           <div className="h-full rounded-lg border border-border bg-surface">
             <div className="flex flex-col gap-5 p-6">
               <h3 className="font-mono text-xs uppercase tracking-widest text-accent">
-                Certificates
+                {t.certificates}
               </h3>
               <ul className="flex flex-col gap-4 text-sm text-muted">
                 {site.certificates.map((cert) => (
@@ -315,7 +332,7 @@ function SkillsSection() {
                         rel="noreferrer"
                         className="text-accent-2 hover:underline"
                       >
-                        Verify credential
+                        {t.verifyCredential}
                       </a>
                       {cert.pdf ? (
                         <a
@@ -324,7 +341,7 @@ function SkillsSection() {
                           rel="noreferrer"
                           className="text-accent-2 hover:underline"
                         >
-                          View PDF
+                          {t.viewPdf}
                         </a>
                       ) : null}
                     </span>
@@ -339,10 +356,10 @@ function SkillsSection() {
   );
 }
 
-function ProjectsSection() {
+function ProjectsSection({ site, t }: SectionProps) {
   return (
     <section id="projects" className="flex scroll-mt-24 flex-col gap-10">
-      <SectionHeading index="03" title="Projects" />
+      <SectionHeading index="03" title={t.projects} />
       <div className="grid gap-4 sm:grid-cols-2">
         {site.projects.map((project, index) => (
           <Reveal key={project.name} delayMs={index * 70}>
@@ -354,7 +371,7 @@ function ProjectsSection() {
   );
 }
 
-function ProjectCard({ project }: { project: (typeof site.projects)[number] }) {
+function ProjectCard({ project }: { project: SiteData["projects"][number] }) {
   const external = project.href?.startsWith("http");
   const content = (
     <div className="glass flex h-full flex-col gap-3 rounded-lg p-6 transition-all duration-300 hover:-translate-y-0.5 hover:glow-ring">
@@ -389,7 +406,7 @@ function ProjectCard({ project }: { project: (typeof site.projects)[number] }) {
 
   return (
     <a
-      href={project.href}
+      href={withUtm(project.href, "projects")}
       className="group/card block h-full"
       {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
     >
@@ -398,21 +415,19 @@ function ProjectCard({ project }: { project: (typeof site.projects)[number] }) {
   );
 }
 
-function ContactSection() {
+function ContactSection({ site, t }: SectionProps) {
   return (
     <section id="contact" className="scroll-mt-24">
       <Reveal>
         <div className="rounded-2xl border border-border bg-surface p-8 sm:p-12">
           <div className="flex flex-col gap-4">
-            <span className="font-mono text-xs text-accent">04 / contact</span>
+            <span className="font-mono text-xs text-accent">{t.contactIndex}</span>
             <SplitReveal
-              text="Get in touch"
+              text={t.contactTitle}
               after={<Stop />}
               className="max-w-xl text-3xl font-semibold tracking-tight sm:text-4xl"
             />
-            <p className="max-w-xl text-lg text-muted">
-              Open to back-end and full-stack roles. Email is the fastest way to reach me.
-            </p>
+            <p className="max-w-xl text-lg text-muted">{t.contactBody}</p>
             <div className="flex flex-wrap items-center gap-3 pt-3">
               <Magnetic>
                 <a

@@ -9,6 +9,7 @@ import { getCategoryColor } from "@/lib/category-colors";
 
 export const metadata = {
   title: "Blog",
+  alternates: { canonical: "/blog" },
 };
 
 export default function BlogIndexPage() {

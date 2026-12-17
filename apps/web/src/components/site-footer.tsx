@@ -1,13 +1,14 @@
 import { Footer } from "@repo/ui";
-import { site } from "@/lib/site";
+import { getSite, ui, type Locale } from "@/lib/i18n";
 
-export function SiteFooter() {
+export function SiteFooter({ locale = "en" }: { locale?: Locale }) {
+  const site = getSite(locale);
   return (
     <Footer className="print:hidden">
       <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex flex-col gap-1">
           <p className="font-mono text-xs text-muted">
-            <span className="text-accent">$</span> built with next.js · turborepo · tailwind
+            <span className="text-accent">$</span> {ui[locale].builtWith}
           </p>
           <p>
             &copy; {new Date().getFullYear()} {site.name}

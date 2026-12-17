@@ -1,11 +1,18 @@
 import { ImageResponse } from "next/og";
-import { site } from "@/lib/site";
+import { getSite, ui, type Locale } from "@/lib/i18n";
 
-export const alt = `${site.name} — ${site.title}`;
-export const size = { width: 1200, height: 630 };
-export const contentType = "image/png";
+export const ogSize = { width: 1200, height: 630 };
+export const ogContentType = "image/png";
 
-export default function OpengraphImage() {
+export function ogAlt(locale: Locale) {
+  const site = getSite(locale);
+  return `${site.name} — ${site.title}`;
+}
+
+/** The social preview card, rendered per language by the
+ * `opengraph-image.tsx` / `twitter-image.tsx` routes. */
+export function renderOgImage(locale: Locale) {
+  const site = getSite(locale);
   return new ImageResponse(
     (
       <div
@@ -55,10 +62,10 @@ export default function OpengraphImage() {
         </div>
 
         <div style={{ display: "flex", fontSize: "24px", color: "#9aa4b2" }}>
-          {site.location} · 10+ years experience
+          {ui[locale].ogFooter}
         </div>
       </div>
     ),
-    { ...size },
+    { ...ogSize },
   );
 }

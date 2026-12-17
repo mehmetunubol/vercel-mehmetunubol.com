@@ -45,6 +45,12 @@ There are two sources, kept in sync by hand (since 2026-11):
    - New cert → add to `site.certifications`.
    - Keep `site.resumeTitle` and `site.summary` in sync with how the CV
      should read; these feed the generated CV header/summary directly.
+   - **Turkish homepage (`/tr`)**: write the Turkish wording of anything you
+     added or changed in `apps/web/src/lib/site-tr.ts` (keyed by company,
+     degree or project name; summary, availability, stat labels). Missing
+     entries silently fall back to English, so don't skip this. Role titles,
+     tech names and certificate names stay in English. Month names: Oca, Şub,
+     Mar, Nis, May, Haz, Tem, Ağu, Eyl, Eki, Kas, Ara; "Present" → "Halen".
 2. Typecheck: `cd apps/web && pnpm typecheck` (or `npx tsc --noEmit`).
 3. If the CV itself changed, re-export the Google Doc to
    `public/MehmetUnubol_CV.pdf` and `.docx` (see Purpose). The homepage button
