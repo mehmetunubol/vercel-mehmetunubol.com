@@ -13,6 +13,7 @@ import { TimelineProgress } from "@/components/motion/timeline-progress";
 import { Magnetic } from "@/components/motion/magnetic";
 import { getSite, ui, type Locale } from "@/lib/i18n";
 import type { SiteData } from "@/lib/site";
+import { withUtm } from "@/lib/utm";
 import { getSkillUsage, isActiveSkill } from "@/lib/skill-usage";
 
 type Strings = (typeof ui)[Locale];
@@ -405,7 +406,7 @@ function ProjectCard({ project }: { project: SiteData["projects"][number] }) {
 
   return (
     <a
-      href={project.href}
+      href={withUtm(project.href, "projects")}
       className="group/card block h-full"
       {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
     >

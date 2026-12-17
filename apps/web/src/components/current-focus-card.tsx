@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import type { ExperienceItem, ProjectItem } from "@/lib/site";
+import { withUtm } from "@/lib/utm";
 
 const FOCUS_TECH_LIMIT = 6;
 
@@ -57,7 +58,7 @@ export function CurrentFocusCard({
             {labels.recentlyShipped}
           </span>
           <a
-            href={shipped.href}
+            href={shipped.href ? withUtm(shipped.href, "recently_shipped") : undefined}
             target="_blank"
             rel="noopener noreferrer"
             className="group mt-2 flex items-center justify-between gap-2 text-sm transition-colors hover:text-accent-2"
