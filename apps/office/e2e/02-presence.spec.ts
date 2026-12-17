@@ -12,6 +12,15 @@ test("presence: in/out lists and scheduled status changes", async ({ browser }) 
   const admin = await signIn(browser, "user", "admin-pass-123", "light");
   const ayse = await signIn(browser, "ayse", "ayse-pass-2", "dark");
 
+  // Home keeps chats, people and events; the office status has its own page.
+  ok((await admin.locator(".presence-switch").count()) === 0, "home has no office switch");
+  await admin.click('a[href="/office"]:has-text("Office status")');
+  await admin.waitForURL(/\/office$/);
+  await admin.waitForSelector(".presence-switch");
+  ok(true, "Office status opens its own page");
+  await ayse.goto("/office");
+  await ayse.waitForSelector(".presence-switch");
+
   // Admin goes out, then schedules "back in 2 h".
   await admin.click('.presence-switch button:has-text("Out")');
   await admin.waitForSelector("text=Set when you'll be in");
@@ -134,8 +143,8 @@ test("presence: in/out lists and scheduled status changes", async ({ browser }) 
   await admin.click('[role=tab]:has-text("In…")');
   await admin.click('.chip:has-text("1 h")');
   await admin.click('button:has-text("Save")');
-  await ayse.reload();
-  await ayse.waitForSelector("text=Your status");
+  await ayse.goto("/");
+  await ayse.waitForSelector("text=/^Hi, /");
   await ayse.click('a[href^="/c/"]:has-text("Mehmet Ünübol")');
   await ayse.waitForSelector("text=/In the office · leaving (in 1 h|tomorrow at \\d\\d:\\d\\d)/", {
     timeout: 20_000,

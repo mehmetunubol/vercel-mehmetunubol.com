@@ -34,7 +34,7 @@ test("turkish phone, language choice", async ({ browser }) => {
   await page.fill("input[name=username]", "ayse");
   await page.fill("input[name=password]", "ayse-pass-2");
   await page.getByRole("button", { name: "Giriş yap" }).click();
-  await page.waitForSelector("text=Durumun", { timeout: 30_000 });
+  await page.waitForSelector("text=/^Merhaba, /", { timeout: 30_000 });
   ok(true, "signed-in app is in Turkish");
   await expect(page.getByRole("link", { name: "Hesap" })).toBeVisible();
 
@@ -47,7 +47,7 @@ test("turkish phone, language choice", async ({ browser }) => {
     page.getByRole("group", { name: "Language" }).getByRole("button", { name: "English" }),
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("link", { name: "Today" }).click();
-  await page.waitForSelector("text=Your status");
+  await page.waitForSelector("text=/^Hi, /");
   ok(true, "English choice wins over the phone's language");
 
   // Back to Automatic: Turkish again.

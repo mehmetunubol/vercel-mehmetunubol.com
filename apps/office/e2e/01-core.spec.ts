@@ -99,10 +99,12 @@ test("core: gate, people, chats, sessions and passwords", async ({ browser }) =>
   const burak = await login(browser, "burak", "burak-pass-1", "dark");
 
   // presence
-  await admin.page.goto(BASE + "/");
+  await admin.page.goto(BASE + "/office");
   await admin.page.click('.presence-switch button:has-text("In")');
   await admin.page.waitForSelector("text=In the office");
+  await ayse.page.goto(BASE + "/office");
   await ayse.page.waitForSelector("text=is in the office", { timeout: 20_000 });
+  await ayse.page.goto(BASE + "/");
   ok(true, "ayse sees admin's presence (in) via status bar");
 
   // non-admin can't access admin

@@ -6,6 +6,9 @@ setup and the encryption design.
 
 ## Standing rules
 
+- Home (`components/home.tsx`) is events, chats and people with online
+  status. In / Out of the office lives on `/office` (`components/office-view.tsx`),
+  linked from Home; the owner moved it off Home because few kept it current.
 - Admin is the hardcoded username `user` (`src/lib/constants.ts`); there is no
   roles table.
 - The server must never see plaintext messages. All encrypt/decrypt happens in

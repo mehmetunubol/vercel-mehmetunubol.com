@@ -89,6 +89,11 @@ export const TR: Record<string, string> = {
   "Not set yet": "Henüz ayarlanmadı",
   "Up next": "Sıradaki",
   "All events": "Tüm etkinlikler",
+  "Office status": "Ofis durumu",
+  "Who’s in": "Kim ofiste",
+  "You’re in": "Sen ofistesin",
+  "You’re out": "Sen dışarıdasın",
+  "Tap to chat": "Sohbet için dokun",
 
   // ── Presence ────────────────────────────────────────────────────────
   "Not ready yet.": "Henüz hazır değil.",

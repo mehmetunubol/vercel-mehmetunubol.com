@@ -63,7 +63,7 @@ export async function attempt(page: Page, username: string, password: string) {
   await page.fill("input[name=password]", password);
   await page.click("button[type=submit]");
   return Promise.race([
-    page.waitForSelector("text=Your status", { timeout: 30_000 }).then(() => "ok"),
+    page.waitForSelector("text=/^Hi, /", { timeout: 30_000 }).then(() => "ok"),
     page
       .waitForSelector("[role=alert]:not(#__next-route-announcer__)", { timeout: 30_000 })
       .then((el) => el.innerText()),

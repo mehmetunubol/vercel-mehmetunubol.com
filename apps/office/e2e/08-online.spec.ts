@@ -17,12 +17,9 @@ import {
 // Online status (separate from In / Out of the office), last seen, the
 // reciprocal "hide" switch, typing, and no notifications while online.
 
-/** The People-list row for someone (not their chat row). */
+/** The People-list row for someone on Home (not their chat row). */
 const personRow = (page: Page, name: string) =>
-  page
-    .locator("li", { hasText: name })
-    .filter({ hasText: /Since|Not set yet|Back|Leaving/ })
-    .first();
+  page.getByRole("region", { name: "People" }).locator("li", { hasText: name });
 
 test.afterEach(({ browser }) => closeAllWindows(browser));
 

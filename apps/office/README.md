@@ -3,9 +3,11 @@
 `office.mehmetunubol.com`: a small installable app for a fixed group of people,
 disguised as **Day Planner** (see "Getting in").
 
-- **Status bar**: everyone flips themselves _In_ or _Out_ of the office. The
-  home screen lists who's in and who's out, and the admin's status is pinned at
-  the top.
+- **Home**: upcoming events, your chats, and everyone else with their online
+  status (tap a person to chat).
+- **Office status** (Home → _Office status_, its own page): everyone flips
+  themselves _In_ or _Out_ of the office; the page lists who's in and who's
+  out, with the admin's status pinned at the top.
 - **Online status** (separate from In / Out of the office): someone is
   _Online_ while they have the app open and on screen, shown as a blue ring
   around their avatar. Otherwise others see the exact time they were last
