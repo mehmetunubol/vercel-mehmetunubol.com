@@ -1,0 +1,12 @@
+{
+  "title": "Generative vs Agentic AI: Shaping the Future of AI Collaboration",
+  "category": "software-engineering",
+  "categoryLabel": "Software Engineering",
+  "slug": "generative-vs-agentic-ai-shaping-the-future-of-ai-collaboration-06162d37",
+  "date": "20250421",
+  "sourceUrl": "https://www.youtube.com/watch?v=EDb37y_MhRw",
+  "uploader": "IBM Technology",
+  "html": "<h3>Key Technical Concepts</h3>\n<ul>\n  <li><strong>Generative AI:</strong> Reactive systems. Wait for user prompt. Generate content based on training patterns. Sophisticated pattern matching machines. Statistical relationships between words, pixels, sound waves. Work ends at generation without further steps.</li>\n  <li><strong>Agentic AI:</strong> Proactive systems. Pursue goals through series of actions with minimal human intervention. Lifecycle: perceive environment, decide action, execute action, learn from output.</li>\n  <li><strong>Chain of Thought Reasoning:</strong> LLMs breaking down complex tasks into smaller logical steps. Internal dialogue to explore problem space before taking action.</li>\n</ul>\n\n<h3>Tools, Technologies, Frameworks, Libraries</h3>\n<ul>\n  <li><strong>Large Language Models (LLMs):</strong> Common foundation. Backbone for chatbots. Reasoning engine powering agentic systems and chain of thought reasoning.</li>\n  <li><strong>Diffusion Models:</strong> Tools used for generative images and audio.</li>\n</ul>\n\n<h3>Architecture Decisions &amp; Process Flows</h3>\n<ul>\n  <li><strong>Generative AI Flow:</strong> User prompt input -> LLM or diffusion model pattern matching -> content generation -> human review, check, refine, and direct.</li>\n  <li><strong>Agentic AI Flow:</strong> Initial user prompt -> perceive environment -> decide action -> execute action -> learn from output -> repeat across multi-step processes.</li>\n  <li><strong>Intelligent Collaborators:</strong> Future architecture combining generative options exploration and agentic action commitment.</li>\n</ul>",
+  "mermaid": "graph TD\n    A[User Prompt] --> B{AI Approach}\n    B -->|Generative AI| C[Pattern Matching / LLM or Diffusion Model]\n    C --> D[Content Generation: Text, Image, Code, Audio]\n    D --> E[Human Review and Refinement]\n    \n    B -->|Agentic AI| F[Perceive Environment]\n    F --> G[Chain of Thought Reasoning / LLM Engine]\n    G --> H[Decide Action]\n    H --> I[Execute Action]\n    I --> J[Learn from Output]\n    J --> F",
+  "publishedAt": "2026-12-21T08:18:16.687Z"
+}
