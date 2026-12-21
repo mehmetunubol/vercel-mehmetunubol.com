@@ -18,7 +18,7 @@ export const EXPERIENCE_OPTIONS: ExperienceLevel[] = [
   "director",
   "executive",
 ];
-export const POSTED_WITHIN_OPTIONS: PostedWithin[] = ["1h", "24h", "week", "month"];
+export const POSTED_WITHIN_OPTIONS: PostedWithin[] = ["week", "24h", "1h"];
 
 /** Shared input styling for the forms on /jobs. */
 export const inputClass =

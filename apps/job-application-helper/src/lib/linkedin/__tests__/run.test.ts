@@ -73,13 +73,61 @@ describe("runSavedSearch", () => {
     ]);
   });
 
-  it("still stops the run on a rate limit from a detail page", async () => {
+  it("keeps the jobs fetched before a rate limit and reports it", async () => {
     const { runSavedSearch } = await loadRunner((url) => {
-      if (url.includes("/search")) return new Response(searchPage([1, 2]), { status: 200 });
-      return new Response("", { status: 429 });
+      if (url.includes("/search")) return new Response(searchPage([1, 2, 3]), { status: 200 });
+      if (url.endsWith("/3")) return new Response("", { status: 429 });
+      return new Response(detailPage("ok"), { status: 200 });
     });
-    const { RateLimitError } = await import("../errors");
 
-    await expect(runSavedSearch(savedSearch)).rejects.toThrow(RateLimitError);
+    const run = await runSavedSearch(savedSearch);
+    expect(run.complete).toBe(false);
+    expect(run.stoppedBy).toBe("rate_limited");
+    expect(run.jobs.map((job) => job.externalId)).toEqual(["1", "2"]);
+  });
+
+  it("reports a rate limit on the first search page as an empty, incomplete run", async () => {
+    const { runSavedSearch } = await loadRunner(() => new Response("", { status: 429 }));
+
+    const run = await runSavedSearch(savedSearch);
+    expect(run).toEqual({ jobs: [], complete: false, stoppedBy: "rate_limited" });
+  });
+
+  it("stops at the per-run job budget", async () => {
+    const { runSavedSearch } = await loadRunner((url) => {
+      if (url.includes("/search")) return new Response(searchPage([1, 2, 3, 4]), { status: 200 });
+      return new Response(detailPage("ok"), { status: 200 });
+    });
+
+    const run = await runSavedSearch(savedSearch, undefined, 2);
+    expect(run.complete).toBe(false);
+    expect(run.stoppedBy).toBe("budget");
+    expect(run.jobs).toHaveLength(2);
+  });
+
+  it("reads at most MAX_PAGES_PER_RUN search pages and searches the last week by default", async () => {
+    const searchUrls: string[] = [];
+    let nextId = 0;
+    const { runSavedSearch, MAX_PAGES_PER_RUN } = await loadRunner((url) => {
+      if (url.includes("/search")) {
+        searchUrls.push(url);
+        return new Response(searchPage(Array.from({ length: 25 }, () => ++nextId)), { status: 200 });
+      }
+      return new Response(detailPage("ok"), { status: 200 });
+    });
+
+    await runSavedSearch(savedSearch, undefined, 10_000);
+    expect(searchUrls).toHaveLength(MAX_PAGES_PER_RUN);
+    expect(new URL(searchUrls[0]).searchParams.get("f_TPR")).toBe("r604800");
+  });
+});
+
+describe("effectivePostedWithin", () => {
+  it("narrows unset and month windows to a week", async () => {
+    const { effectivePostedWithin } = await import("../index");
+    expect(effectivePostedWithin(null)).toBe("week");
+    expect(effectivePostedWithin("month")).toBe("week");
+    expect(effectivePostedWithin("24h")).toBe("24h");
+    expect(effectivePostedWithin("1h")).toBe("1h");
   });
 });

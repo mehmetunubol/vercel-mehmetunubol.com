@@ -25,7 +25,7 @@ async function isAggregatorAutoSyncEnabled(id: string): Promise<boolean> {
 type StepResult =
   | number
   | { error: string }
-  | { processed: number; incomplete: true }
+  | { processed: number; incomplete: true; stoppedBy?: string }
   | { processed: number; skippedNorthAmericaOnly: number };
 
 /** Runs one sync target, turning a throw into an error entry so the rest of the run continues. */
@@ -77,9 +77,16 @@ export async function GET(request: Request) {
     .select()
     .from(linkedinSavedSearches)
     .where(eq(linkedinSavedSearches.active, true));
+  // Once LinkedIn throttles or blocks one search, every later request in this
+  // run would fail the same way — skip the rest instead of adding to it.
+  let linkedinThrottled = false;
   for (const savedSearch of savedSearches) {
     if (Date.now() >= linkedinDeadline) {
       results[`linkedin:${savedSearch.name}`] = { error: "skipped — out of time this run" };
+      continue;
+    }
+    if (linkedinThrottled) {
+      results[`linkedin:${savedSearch.name}`] = { error: "skipped — LinkedIn throttled an earlier search" };
       continue;
     }
     results[`linkedin:${savedSearch.name}`] = await step(savedSearch.name, async () => {
@@ -87,7 +94,8 @@ export async function GET(request: Request) {
       const { processed } = await upsertJobs(run.jobs);
       // Only advance the cutoff once the whole window was walked; a failed
       // or cut-short run retries the same window next time.
-      if (!run.complete) return { processed, incomplete: true };
+      if (run.stoppedBy === "rate_limited" || run.stoppedBy === "blocked") linkedinThrottled = true;
+      if (!run.complete) return { processed, incomplete: true, stoppedBy: run.stoppedBy };
       await db
         .update(linkedinSavedSearches)
         .set({ lastRunAt: new Date() })

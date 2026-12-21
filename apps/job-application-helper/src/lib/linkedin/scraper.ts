@@ -65,7 +65,7 @@ export function linkedinDayCutoff(sinceMs: number): number {
 
 /**
  * Pages through LinkedIn's guest job search until exhausted, rate-limited,
- * blocked, or the `start` cap is hit. Sequential requests only, with a
+ * blocked, or the `start` cap (or `maxPages`) is hit. Sequential requests only, with a
  * randomized 2-5s delay between pages.
  *
  * `sinceMs`, when given, drops cards posted before that cutoff's day (see
@@ -78,11 +78,16 @@ export function linkedinDayCutoff(sinceMs: number): number {
  * include a `time[datetime]`, and it's safer to over-fetch than to silently
  * drop an undated job.
  */
-export async function* pageSearch(filters: LinkedInSearchFilters, sinceMs?: number): AsyncGenerator<ParsedJobCard[]> {
+export async function* pageSearch(
+  filters: LinkedInSearchFilters,
+  sinceMs?: number,
+  maxPages: number = START_CAP / PAGE_SIZE,
+): AsyncGenerator<ParsedJobCard[]> {
   const cutoffMs = sinceMs === undefined ? undefined : linkedinDayCutoff(sinceMs);
   const useCutoff = cutoffMs !== undefined && (filters.sort ?? "newest") === "newest";
+  const startLimit = Math.min(START_CAP, maxPages * PAGE_SIZE);
 
-  for (let start = 0; start < START_CAP; start += PAGE_SIZE) {
+  for (let start = 0; start < startLimit; start += PAGE_SIZE) {
     const params = serializeFilters(filters, start);
     const url = `${SEARCH_URL}?${params.toString()}`;
     const html = await fetchGuestPage(url);
