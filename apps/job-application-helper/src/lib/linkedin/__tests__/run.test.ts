@@ -118,7 +118,7 @@ describe("runSavedSearch", () => {
 
     await runSavedSearch(savedSearch, undefined, 10_000);
     expect(searchUrls).toHaveLength(MAX_PAGES_PER_RUN);
-    expect(new URL(searchUrls[0]).searchParams.get("f_TPR")).toBe("r604800");
+    expect(new URL(searchUrls[0] ?? "").searchParams.get("f_TPR")).toBe("r604800");
   });
 });
 
