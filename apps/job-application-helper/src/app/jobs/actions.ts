@@ -26,7 +26,7 @@ import {
 } from "@/lib/db/schema";
 import { recordDismissed, restoreDismissed } from "@/lib/dismissed";
 import { removeClosedJobs, upsertJobs } from "@/lib/jobs";
-import { BlockedError, RateLimitError, runSavedSearch } from "@/lib/linkedin";
+import { runSavedSearch, type RunStopReason } from "@/lib/linkedin";
 import { preferenceWhereClause } from "@/lib/preferences";
 import {
   EXPERIENCE_OPTIONS,
@@ -391,34 +391,26 @@ export async function runSavedSearchAction(
     revalidatePath("/dashboard");
 
     if (!run.complete) {
-      return {
-        ok: false,
-        message: `Saved ${run.jobs.length} new postings, then stopped to stay inside the time limit — hit Run again to continue.`,
+      const saved = `Saved ${run.jobs.length} new posting${run.jobs.length === 1 ? "" : "s"}`;
+      const why: Record<RunStopReason, string> = {
+        deadline: "then stopped to stay inside the time limit — hit Run again to continue.",
+        budget: "then stopped to stay under LinkedIn's rate limit — run again later to fetch more.",
+        rate_limited:
+          "then LinkedIn rate-limited the request (HTTP 429) — wait an hour or so before running again.",
+        blocked: "then LinkedIn returned a soft block instead of results — try again later.",
       };
+      const message = `${saved}, ${why[run.stoppedBy ?? "deadline"]}`;
+      return run.jobs.length > 0 ? { ok: true, message } : { ok: false, message };
     }
     if (run.jobs.length === 0) {
       return {
         ok: false,
         message:
-          "Ran with no errors but found 0 new postings — either genuinely none matched, or all were already tracked.",
+          "Ran with no errors but found 0 new postings from the last week — either none matched, or all were already tracked.",
       };
     }
-    return { ok: true };
+    return { ok: true, message: `Saved ${run.jobs.length} new postings.` };
   } catch (error) {
-    if (error instanceof RateLimitError) {
-      return {
-        ok: false,
-        message:
-          "LinkedIn rate-limited this request (HTTP 429) — wait a while before running again.",
-      };
-    }
-    if (error instanceof BlockedError) {
-      return {
-        ok: false,
-        message:
-          "LinkedIn responded with what looks like a soft block, not real results — try again later.",
-      };
-    }
     console.error("LinkedIn saved search run failed:", error);
     return { ok: false, message: "Search run failed unexpectedly — check server logs." };
   }

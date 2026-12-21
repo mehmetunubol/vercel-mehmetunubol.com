@@ -212,8 +212,7 @@ export function JobSources({
               <input name="name" placeholder="Search name" required className={inputClass} />
               <input name="keywords" placeholder="Keywords" className={inputClass} />
               <input name="location" placeholder="Location (e.g. Türkiye)" className={inputClass} />
-              <select name="postedWithin" className={`${inputClass}`} defaultValue="">
-                <option value="">Posted anytime</option>
+              <select name="postedWithin" className={`${inputClass}`} defaultValue="week">
                 {POSTED_WITHIN_OPTIONS.map((value) => (
                   <option key={value} value={value}>
                     Last {value}

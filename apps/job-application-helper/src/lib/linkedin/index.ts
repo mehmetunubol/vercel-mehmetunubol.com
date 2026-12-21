@@ -14,6 +14,25 @@ export type { LinkedInSearchFilters } from "./filters";
 
 type SavedSearch = typeof linkedinSavedSearches.$inferSelect;
 
+/**
+ * Per-run request budget. LinkedIn throttles datacenter IPs (Vercel) after a
+ * few dozen guest requests, so a run reads at most MAX_PAGES_PER_RUN result
+ * pages and fetches at most MAX_NEW_JOBS_PER_RUN descriptions (one request
+ * each); the rest is picked up by the next run.
+ */
+export const MAX_PAGES_PER_RUN = 4;
+export const MAX_NEW_JOBS_PER_RUN = 15;
+
+const RECENT_WINDOWS = new Set(["1h", "24h", "week"]);
+
+/**
+ * Searches only ever look at the last week: an unset or "month" window is
+ * narrowed to "week". Older postings aren't worth the requests.
+ */
+export function effectivePostedWithin(value: string | null): LinkedInSearchFilters["postedWithin"] {
+  return value && RECENT_WINDOWS.has(value) ? (value as LinkedInSearchFilters["postedWithin"]) : "week";
+}
+
 async function resolveFilters(savedSearch: SavedSearch): Promise<LinkedInSearchFilters> {
   let geoId = savedSearch.geoId ?? undefined;
   if (savedSearch.location && !geoId) {
@@ -29,7 +48,7 @@ async function resolveFilters(savedSearch: SavedSearch): Promise<LinkedInSearchF
   return {
     keywords: savedSearch.keywords || undefined,
     geoId,
-    postedWithin: (savedSearch.postedWithin ?? undefined) as LinkedInSearchFilters["postedWithin"],
+    postedWithin: effectivePostedWithin(savedSearch.postedWithin),
     experience: (savedSearch.experience ?? undefined) as LinkedInSearchFilters["experience"],
     jobType: savedSearch.jobType.length
       ? (savedSearch.jobType as LinkedInSearchFilters["jobType"])
@@ -67,33 +86,33 @@ function delay(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 2000 + Math.random() * 3000));
 }
 
+export type RunStopReason = "deadline" | "budget" | "rate_limited" | "blocked";
+
 export interface SavedSearchRunResult {
   jobs: NormalizedJob[];
-  /** False when the run stopped early at its deadline — more postings may remain. */
+  /** False when the run stopped early — more postings may remain. */
   complete: boolean;
+  /** Why an incomplete run stopped. */
+  stoppedBy?: RunStopReason;
 }
 
 /**
- * Runs a saved LinkedIn search end to end: resolves/caches the geoId, pages
- * the guest search API — passing the saved search's own `lastRunAt` as the
- * incremental-fetch cutoff (only applied under "newest" sort) — drops
- * anything already in the jobs table (by normalized company+title+location,
- * since LinkedIn ids never collide with other sources' external ids),
- * fetches a description per new listing, and returns NormalizedJob rows
- * ready for `upsertJobs()`.
+ * Runs a saved LinkedIn search: resolves/caches the geoId, pages the guest
+ * search API (newest first, last week at most, MAX_PAGES_PER_RUN pages) with
+ * the saved search's own `lastRunAt` as the incremental cutoff, drops anything
+ * already in the jobs table or dismissed, fetches a description per new
+ * listing, and returns NormalizedJob rows ready for `upsertJobs()`.
  *
- * `deadlineMs` (an absolute timestamp) bounds the run so it finishes inside
- * the serverless function's time limit: once reached, it stops and returns
- * what it has with `complete: false`. Callers should then persist those jobs
- * but NOT advance `lastRunAt`, so the next run re-walks the same window —
- * already-saved jobs are skipped cheaply by the dedupe check.
- *
- * Propagates RateLimitError/BlockedError instead of swallowing them — a
- * scheduled run must fail loudly, not report zero new jobs forever.
+ * The run stops early, returning what it has with `complete: false`, when it
+ * reaches `deadlineMs`, collects `maxNewJobs` jobs, or LinkedIn answers with a
+ * 429 / soft block. Callers should persist those jobs but NOT advance
+ * `lastRunAt`, so the next run re-walks the same window; already-saved jobs
+ * are skipped without a request.
  */
 export async function runSavedSearch(
   savedSearch: SavedSearch,
   deadlineMs?: number,
+  maxNewJobs: number = MAX_NEW_JOBS_PER_RUN,
 ): Promise<SavedSearchRunResult> {
   const filters = await resolveFilters(savedSearch);
   const duplicateIndex = await buildDuplicateKeyIndex();
@@ -102,28 +121,41 @@ export async function runSavedSearch(
   const outOfTime = () => deadlineMs !== undefined && Date.now() >= deadlineMs;
 
   const results: NormalizedJob[] = [];
-  for await (const page of pageSearch(filters, sinceMs)) {
-    for (const card of page) {
-      const key = normalizedJobKey(card.company, card.title, card.location);
-      if (duplicateIndex.has(key) || dismissedIds.has(card.jobId)) continue;
-      if (outOfTime()) return { jobs: results, complete: false };
+  const stop = (stoppedBy: RunStopReason): SavedSearchRunResult => ({
+    jobs: results,
+    complete: false,
+    stoppedBy,
+  });
 
-      const description = await fetchDescriptionOrEmpty(card.jobId);
-      await delay();
+  try {
+    for await (const page of pageSearch(filters, sinceMs, MAX_PAGES_PER_RUN)) {
+      for (const card of page) {
+        const key = normalizedJobKey(card.company, card.title, card.location);
+        if (duplicateIndex.has(key) || dismissedIds.has(card.jobId)) continue;
+        if (outOfTime()) return stop("deadline");
+        if (results.length >= maxNewJobs) return stop("budget");
 
-      results.push({
-        source: "linkedin",
-        externalId: card.jobId,
-        url: card.url,
-        title: card.title,
-        company: card.company,
-        location: card.location,
-        rawDescription: description,
-        postedAt: card.postedAt,
-      });
-      duplicateIndex.set(key, card.jobId);
+        const description = await fetchDescriptionOrEmpty(card.jobId);
+        await delay();
+
+        results.push({
+          source: "linkedin",
+          externalId: card.jobId,
+          url: card.url,
+          title: card.title,
+          company: card.company,
+          location: card.location,
+          rawDescription: description,
+          postedAt: card.postedAt,
+        });
+        duplicateIndex.set(key, card.jobId);
+      }
+      if (outOfTime()) return stop("deadline");
     }
-    if (outOfTime()) return { jobs: results, complete: false };
+  } catch (error) {
+    if (error instanceof RateLimitError) return stop("rate_limited");
+    if (error instanceof BlockedError) return stop("blocked");
+    throw error;
   }
   return { jobs: results, complete: true };
 }

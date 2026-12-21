@@ -135,7 +135,9 @@ Go to `/jobs` → "LinkedIn saved searches" to add one:
 - **Location** — a place name (e.g. "Türkiye"); resolved to a LinkedIn geoId
   on first run via the typeahead endpoint and cached on the saved search row
   (`geo_id` column) so it isn't re-resolved every run.
-- **Posted within** — anytime / 1h / 24h / week / month.
+- **Posted within** — last week (default) / 24h / 1h. Searches never look
+  further back than a week: saved searches stored with no window or "month"
+  are run as "week" (`effectivePostedWithin()`).
 - **Experience** — intern / entry / associate / senior / director / executive.
 - **Workplace** and **job type** — multi-select checkboxes.
 - **Easy Apply only** / **Few applicants** — checkboxes.
@@ -150,10 +152,10 @@ Implementation: `src/lib/linkedin/`.
   construct those params directly.
 - `scraper.ts`'s `pageSearch()` is an async generator that pages
   `jobs-guest/jobs/api/seeMoreJobPostings/search` sequentially with a
-  randomized 2–5s delay between pages, up to `start` = 1000 (LinkedIn's guest
-  pagination ceiling — larger result sets need narrower `postedWithin`
-  windows or separate per-geo saved searches instead of deeper paging). A
-  `429` response throws `RateLimitError` immediately, no retry. A 0-card page
+  randomized 2–5s delay between pages, up to `maxPages` pages (runs pass
+  `MAX_PAGES_PER_RUN` = 4, i.e. the 100 newest cards) and never past
+  `start` = 1000 (LinkedIn's guest pagination ceiling). A `429` response
+  throws `RateLimitError` immediately, no retry. A 0-card page
   is checked against `assertNotBlocked()`: a short response body throws
   `BlockedError` instead of being treated as "no results," since a
   soft-blocked response and a genuinely empty one both come back as a 0-card
@@ -185,20 +187,26 @@ Implementation: `src/lib/linkedin/`.
   never insert the same posting twice even without the cutoff.
 - `index.ts`'s `runSavedSearch()` ties it together: resolves/caches the
   geoId, pages results (with the cutoff above), drops cross-source
-  duplicates, fetches a description per new listing via
+  duplicates and dismissed jobs, fetches a description per new listing via
   `fetchJobDescription()` (also 2–5s delayed), and returns
-  `{ jobs: NormalizedJob[], complete }` for `upsertJobs()`. If one posting's
-  detail request fails for any reason other than a rate limit or soft block,
-  that job is saved with an empty description and the run continues. It takes an
-  optional deadline (manual Run: 240s; cron: 240s from the start of the cron
-  run); once reached it stops and returns `complete: false`. Callers save the
-  jobs found so far but only set `last_run_at` when `complete` is true, so a
-  cut-short or failed run re-walks the same window next time (already-saved
-  jobs are skipped by the dedupe check before any description fetch). A
-  cut-short manual Run shows "Saved N new postings… hit Run again to
-  continue". It does not catch `RateLimitError`/`BlockedError` —
-  those propagate so a run fails loudly instead of silently reporting zero
-  new jobs.
+  `{ jobs, complete, stoppedBy }` for `upsertJobs()`. If one posting's detail
+  request fails for any reason other than a rate limit or soft block, that
+  job is saved with an empty description and the run continues.
+- Each run has a request budget: at most 4 search pages and at most
+  `MAX_NEW_JOBS_PER_RUN` = 15 new jobs (one description request each), so a
+  run makes about 20 requests at most. A run stops early with
+  `complete: false` and keeps the jobs it already collected when:
+  - it collects 15 new jobs (`stoppedBy: "budget"`),
+  - it reaches its deadline (manual Run: 240s; cron: 240s from the start of
+    the cron run) (`"deadline"`),
+  - LinkedIn answers with a 429 (`"rate_limited"`) or a soft block
+    (`"blocked"`).
+- Callers save the collected jobs either way, but only set `last_run_at`
+  when `complete` is true, so a cut-short run re-walks the same window next
+  time (already-saved jobs are skipped by the dedupe check before any
+  description fetch). A manual Run reports how many postings it saved and
+  why it stopped. In the daily cron, once one saved search is rate-limited
+  or blocked, the remaining saved searches are skipped for that run.
 - Discovered LinkedIn jobs land in the same `jobs` table as every other
   source, at the same pre-application state as any other newly discovered
   job — nothing about them is marked "applied" until you draft a cover
