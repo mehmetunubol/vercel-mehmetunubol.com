@@ -11,6 +11,8 @@
     "clean": "rm -rf .next .turbo node_modules",
     "test": "vitest run",
     "agent:hello": "tsx src/agent/hello.ts",
+    "agent:login": "tsx src/agent/cli.ts login",
+    "agent:run": "tsx src/agent/cli.ts run",
     "agent:eval": "tsx evals/run.ts"
   },
   "dependencies": {
@@ -22,6 +24,7 @@
     "next-auth": "5.0.0-beta.32",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "unpdf": "^3.1.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

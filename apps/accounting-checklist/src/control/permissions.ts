@@ -3,8 +3,8 @@ import type { Approve } from "./approval";
 import type { AuditLog } from "./audit-log";
 
 const SERVER = "accounting";
-const AUTO_APPROVED = ["read_checklist"];
-const ASK_FIRST = ["create_gmail_draft"];
+const AUTO_APPROVED = ["read_checklist", "search_emails", "read_email", "read_attachment", "read_ledger"];
+const ASK_FIRST = ["add_ledger_rows", "create_gmail_draft"];
 
 const fullName = (tool: string) => `mcp__${SERVER}__${tool}`;
 

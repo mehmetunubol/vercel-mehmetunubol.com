@@ -3,26 +3,31 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
-const ENV_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env");
+export const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const ENV_FILE = path.join(APP_ROOT, ".env");
 
 // Shell credentials and Claude Code settings that could make the SDK bill or
 // call something other than the key in .env.
 const AMBIENT_CLAUDE_VARS = /^(ANTHROPIC_|CLAUDE)/;
 
-// The environment for the SDK's subprocess. `options.env` replaces the
-// inherited environment, so PATH, proxy settings etc. are passed through.
-export function agentEnv(
-  envFile = ENV_FILE,
-  inherited: Record<string, string | undefined> = process.env,
-): Record<string, string | undefined> {
-  let apiKey: string | undefined;
+// Reads settings from the .env file itself, never from the shell.
+export function requireFromEnvFile<Name extends string>(...names: Name[]): Record<Name, string> {
+  let file: Record<string, string | undefined> = {};
   try {
-    apiKey = parseEnv(readFileSync(envFile, "utf8")).ANTHROPIC_API_KEY?.trim();
+    file = parseEnv(readFileSync(ENV_FILE, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (!apiKey) throw new Error(`ANTHROPIC_API_KEY is not set in ${envFile}. Copy .env.example to .env and fill it in.`);
+  const missing = names.filter((name) => !file[name]?.trim());
+  if (missing.length > 0) {
+    throw new Error(`Not set in ${ENV_FILE}: ${missing.join(", ")}. Copy .env.example to .env and fill it in.`);
+  }
+  return Object.fromEntries(names.map((name) => [name, file[name]!.trim()])) as Record<Name, string>;
+}
 
-  const passedThrough = Object.entries(inherited).filter(([name]) => !AMBIENT_CLAUDE_VARS.test(name));
-  return { ...Object.fromEntries(passedThrough), ANTHROPIC_API_KEY: apiKey };
+// The environment for the SDK's subprocess. `options.env` replaces the
+// inherited environment, so PATH, proxy settings etc. are passed through.
+export function agentEnv(): Record<string, string | undefined> {
+  const passedThrough = Object.entries(process.env).filter(([name]) => !AMBIENT_CLAUDE_VARS.test(name));
+  return { ...Object.fromEntries(passedThrough), ...requireFromEnvFile("ANTHROPIC_API_KEY") };
 }

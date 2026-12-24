@@ -3,3 +3,5 @@
 !.env.example
 # Agent audit log: contains tool inputs (amounts, email text).
 /.agent-logs
+# Google refresh token of the command-line agent.
+/.agent-google-token.json
