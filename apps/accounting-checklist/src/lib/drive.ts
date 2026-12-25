@@ -32,11 +32,13 @@ async function findOrCreateFolder(
 
   const existing = await drive.files.list({
     q: query,
-    fields: "files(id, name)",
+    fields: "files(id, name, isAppAuthorized)",
     spaces: "drive",
   });
 
-  const found = existing.data.files?.[0];
+  // Only this app's own folders: with drive.readonly a same-named folder
+  // made elsewhere is visible too, and the app couldn't write into it.
+  const found = existing.data.files?.find((f) => f.isAppAuthorized);
   if (found?.id) return found.id;
 
   const created = await drive.files.create({
@@ -59,6 +61,12 @@ async function findOrCreateFolder(
 // recently modified one and delete the rest, rather than letting them pile
 // up. Only used for our own generated JSON/doc files, never for folders
 // (which may hold irreplaceable user-uploaded receipts).
+//
+// Only files this app created count (isAppAuthorized). With drive.readonly
+// the app also *sees* same-named files other tools wrote (e.g. a state.json
+// an automation once created) — it can't write or delete those, and they
+// were never its data. Treating them as duplicates made the cleanup's
+// delete fail and took the whole load down with it.
 async function findFile(
   drive: drive_v3.Drive,
   name: string,
@@ -66,18 +74,25 @@ async function findFile(
 ): Promise<string | null> {
   const existing = await drive.files.list({
     q: `name='${name}' and '${parentId}' in parents and trashed=false`,
-    fields: "files(id, name, modifiedTime)",
+    fields: "files(id, name, modifiedTime, isAppAuthorized)",
     orderBy: "modifiedTime desc",
     spaces: "drive",
   });
 
-  const files = existing.data.files ?? [];
+  const files = (existing.data.files ?? []).filter((f) => f.isAppAuthorized);
   const [keep, ...duplicates] = files;
   if (!keep?.id) return null;
 
   if (duplicates.length > 0) {
+    // Best effort: a failed cleanup must never break reading the file.
     await Promise.all(
-      duplicates.map((f) => (f.id ? drive.files.delete({ fileId: f.id }) : Promise.resolve())),
+      duplicates.map((f) =>
+        f.id
+          ? drive.files.delete({ fileId: f.id }).catch((error: unknown) => {
+              console.error(`Couldn't remove duplicate "${name}" (${f.id}):`, error);
+            })
+          : Promise.resolve(),
+      ),
     );
   }
 
