@@ -22,6 +22,7 @@ export function describeHttpError(action: string, status: number | undefined): s
   if (status === 403) return `Couldn't ${action} — Google Drive refused access. Sign out and sign back in.`;
   if (status === 413) return `Couldn't ${action} — the server rejected it as too large. Try a smaller or compressed file.`;
   if (status === 429) return `Couldn't ${action} — Google is rate-limiting requests. Wait a minute and try again.`;
+  if (status === 504) return `Couldn't ${action} — it took too long and was cut off. Try again.`;
   if (status >= 500) return `Couldn't ${action} — Google Drive or the server had a problem (${status}). Try again.`;
   return `Couldn't ${action} (error ${status}). Try again.`;
 }

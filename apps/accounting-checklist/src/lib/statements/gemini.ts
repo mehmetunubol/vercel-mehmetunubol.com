@@ -38,6 +38,11 @@ function isTransient(error: unknown): boolean {
   return error instanceof ApiError && [404, 429, 500, 503].includes(error.status);
 }
 
+// One statement per Gemini call, all in parallel: a single call over every
+// PDF has to write out every transaction (200+ lines) and can run past the
+// function's time limit, which the browser only sees as a dropped
+// connection. Per-statement calls each write a fraction of that, so the
+// whole analysis takes about as long as the slowest single statement.
 export async function extractStatements(
   pdfs: { name: string; data: Buffer }[],
   donem: string,
@@ -46,7 +51,18 @@ export async function extractStatements(
     : null,
 ): Promise<Extraction> {
   if (!client) throw new StatementAnalysisError("not_configured", "GEMINI_API_KEY is not set");
+  const results = await Promise.all(pdfs.map((pdf) => extractOne(client, pdf, donem)));
+  return {
+    statements: results.flatMap((r) => r.statements),
+    transactions: results.flatMap((r) => r.transactions),
+  };
+}
 
+async function extractOne(
+  client: Pick<GoogleGenAI, "models">,
+  pdf: { name: string; data: Buffer },
+  donem: string,
+): Promise<Extraction> {
   let lastError: unknown;
   for (const model of statementModels()) {
     try {
@@ -56,10 +72,8 @@ export async function extractStatements(
           {
             role: "user",
             parts: [
-              ...pdfs.flatMap((pdf) => [
-                { text: `Ekstre dosyası: ${pdf.name}` },
-                { inlineData: { mimeType: "application/pdf", data: pdf.data.toString("base64") } },
-              ]),
+              { text: `Ekstre dosyası: ${pdf.name}` },
+              { inlineData: { mimeType: "application/pdf", data: pdf.data.toString("base64") } },
               { text: buildStatementPrompt(donem) },
             ],
           },
@@ -68,7 +82,7 @@ export async function extractStatements(
       });
       const parsed = extractionSchema.safeParse(safeJson(response.text ?? ""));
       if (!parsed.success) {
-        throw new StatementAnalysisError("unreadable", "Gemini's answer didn't match the expected structure");
+        throw new StatementAnalysisError("unreadable", `Gemini's answer for "${pdf.name}" didn't match the expected structure`);
       }
       return parsed.data;
     } catch (error) {

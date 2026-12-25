@@ -566,11 +566,22 @@ export function ChecklistApp() {
         setStatementError({ month: target.month, text: "Couldn't save your latest changes first, so nothing was analysed. Try again." });
         return;
       }
+      const startedAt = Date.now();
       const res = await fetch("/api/statements", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month: target.month }),
       }).catch(() => null);
+      // A request that ran a while and then dropped wasn't an offline
+      // device: the analysis was cut off (time limit, or the app was put in
+      // the background on a phone).
+      if (!res && Date.now() - startedAt > 15_000) {
+        setStatementError({
+          month: target.month,
+          text: "The connection dropped while the statements were being analysed — keep the app open on screen until it finishes, then try again. Nothing was changed.",
+        });
+        return;
+      }
       const body = (await res?.json().catch(() => null)) as
         | { error?: string; analysis?: StatementAnalysis; csv?: { id: string; webViewLink: string }; dataFileId?: string }
         | null;

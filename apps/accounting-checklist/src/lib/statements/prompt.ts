@@ -6,7 +6,7 @@ import { BANKS, CATEGORIES } from "@/lib/statements/rules";
 // enforced again in analysis.ts rather than trusted.
 export function buildStatementPrompt(donem: string): string {
   const cards = BANKS.map((b) => `- ${b.key}: ${b.cards.map((c) => `"${c}"`).join(", ")}`).join("\n");
-  return `Sen bir kredi kartı ekstresi analiz asistanısın. Ekteki PDF'ler ${donem} dönemine ait kredi kartı ekstreleri. Her biri bir bankanın ekstresi. Aşağıdaki kurallarla veriyi çıkar ve SADECE istenen JSON'u döndür.
+  return `Sen bir kredi kartı ekstresi analiz asistanısın. Ekteki PDF, ${donem} dönemine ait bir bankanın kredi kartı ekstresi (asıl, sanal/dijital ve ek kartları içerebilir). Aşağıdaki kurallarla veriyi çıkar ve SADECE istenen JSON'u döndür.
 
 ## Veri çıkarma kuralları
 - Sadece DÖNEM İÇİ harcamaları ve bu döneme YANSIYAN TAKSİTLERİ al. Önceki dönemden devreden borcu ve yapılan borç ödemelerini işlem olarak ALMA.

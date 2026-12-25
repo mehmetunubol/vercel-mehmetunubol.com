@@ -12,8 +12,9 @@ import { CHECKLISTS, emptyMonthState } from "@/lib/checklist";
 import { buildAnalysis, toCsv } from "@/lib/statements/analysis";
 import { extractStatements, StatementAnalysisError } from "@/lib/statements/gemini";
 
-// Several PDFs to Gemini in one request — give it room.
-export const maxDuration = 60;
+// Each statement is a separate Gemini call (in parallel); writing out every
+// transaction can still take a while, so allow up to Vercel's 300 s limit.
+export const maxDuration = 300;
 
 // Gemini accepts up to ~20 MB of inline data per request.
 const MAX_TOTAL_PDF_BYTES = 18 * 1024 * 1024;

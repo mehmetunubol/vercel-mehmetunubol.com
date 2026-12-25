@@ -148,6 +148,38 @@ describe("extractStatements", () => {
     expect(parts.some((p: { inlineData?: { mimeType: string } }) => p.inlineData?.mimeType === "application/pdf")).toBe(true);
   });
 
+  it("analyses each statement in its own parallel call and merges the results", async () => {
+    const one = (bank: "vakifbank" | "enpara", label: string) => ({
+      text: JSON.stringify({
+        statements: [{ bank, dueDate: "2026-12-05", statementBalance: "10", cards: [{ label, netSpending: "10" }] }],
+        transactions: [tx({ kart: label, tutar_tl: "10" })],
+      }),
+    });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    type Req = { contents: { parts: { text?: string; inlineData?: unknown }[] }[] };
+    const generateContent = vi.fn(async (req: Req) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return req.contents[0]!.parts[0]!.text!.includes("enpara") ? one("enpara", ENPARA_SANAL) : one("vakifbank", VB);
+    });
+    const result = await extractStatements(
+      [
+        { name: "vakif.pdf", data: Buffer.from("%PDF") },
+        { name: "enpara.pdf", data: Buffer.from("%PDF") },
+      ],
+      "2026-11",
+      { models: { generateContent } } as never,
+    );
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(maxInFlight).toBe(2); // in parallel, not one after the other
+    expect(generateContent.mock.calls.every(([req]) => req.contents[0]!.parts.filter((p) => p.inlineData).length === 1)).toBe(true);
+    expect(result.statements.map((s) => s.bank)).toEqual(["vakifbank", "enpara"]);
+    expect(result.transactions.map((t) => t.kart)).toEqual([VB, ENPARA_SANAL]);
+  });
+
   it("falls back to the next model when one is unavailable", async () => {
     const generateContent = vi
       .fn()
